@@ -1,0 +1,65 @@
+import fs from "node:fs/promises";
+import path from "node:path";
+import { createRedirect } from "cloudflare-redirect-parser";
+import { defu } from "defu";
+
+//#region index.ts
+const DEFAULT_OPTIONS = {
+	mode: "generate",
+	entries: []
+};
+/**
+* generate `_redirects` file content from entries
+*/
+function generateRedirect(entries) {
+	let content = "";
+	for (const entry of entries) {
+		const { from, to, status = 301 } = entry;
+		content += `${encodeURI(from)} ${encodeURI(to)} ${status}\n`;
+	}
+	return content;
+}
+function cloudflareRedirect(options = {}) {
+	let middleware;
+	return {
+		name: "vite-plugin-cloudflare-redirect",
+		async configResolved(config) {
+			const resolvedOptions = defu(options, DEFAULT_OPTIONS);
+			const redirectFilePath = resolvedOptions.redirectsFilePath != null ? path.resolve(resolvedOptions.redirectsFilePath) : path.resolve(config.publicDir, "_redirects");
+			let content;
+			switch (resolvedOptions.mode) {
+				case "generate":
+					content = generateRedirect(resolvedOptions.entries);
+					break;
+				case "parse":
+					content = await fs.readFile(redirectFilePath, "utf-8");
+					break;
+				default: return resolvedOptions.mode;
+			}
+			if (content === "") return;
+			if (resolvedOptions.mode === "generate") await fs.writeFile(redirectFilePath, content);
+			const redirect = createRedirect(content);
+			middleware = (req, res, next) => {
+				if (req.url != null) {
+					const redirected = redirect(req.url);
+					if (redirected != null) {
+						res.writeHead(redirected.status, { location: redirected.to });
+						res.end();
+						return;
+					}
+					next?.();
+				}
+			};
+		},
+		configureServer(server) {
+			if (middleware != null) server.middlewares.use(middleware);
+		},
+		configurePreviewServer(server) {
+			if (middleware != null) server.middlewares.use(middleware);
+		}
+	};
+}
+
+//#endregion
+export { cloudflareRedirect };
+//# sourceMappingURL=index.js.map

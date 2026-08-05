@@ -1,0 +1,390 @@
+import { useEffect, useState } from 'react';
+import { AppConfig, UpdateStatus, SystemInfo } from '@shared/types';
+import { AVAILABLE_AGENTS, DEFAULT_CONFIG } from '@shared/constants';
+
+interface SettingsProps {
+  config: AppConfig;
+  onConfigChange: (config: AppConfig) => void;
+}
+
+type TabKey = 'general' | 'appearance' | 'updates' | 'advanced';
+
+export default function Settings({ config, onConfigChange }: SettingsProps) {
+  const [activeTab, setActiveTab] = useState<TabKey>('general');
+  const [localConfig, setLocalConfig] = useState<AppConfig>(config);
+  const [hasChanges, setHasChanges] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [updateStatus, setUpdateStatus] = useState<UpdateStatus | null>(null);
+  const [systemInfo, setSystemInfo] = useState<SystemInfo | null>(null);
+  const [cliPath, setCliPath] = useState('');
+
+  useEffect(() => {
+    setLocalConfig(config);
+    setHasChanges(false);
+  }, [config]);
+
+  useEffect(() => {
+    window.electronAPI.update.getStatus().then(setUpdateStatus).catch(() => {});
+    window.electronAPI.app.getSystemInfo().then(setSystemInfo).catch(() => {});
+    window.electronAPI.cli.getBinaryPath().then(setCliPath).catch(() => {});
+
+    const offUpdate = window.electronAPI.update.onStatus(setUpdateStatus);
+    return () => { offUpdate?.(); };
+  }, []);
+
+  const updateConfig = (updates: Partial<AppConfig>) => {
+    setLocalConfig((prev) => ({ ...prev, ...updates }));
+    setHasChanges(true);
+  };
+
+  const saveConfig = async () => {
+    setSaving(true);
+    try {
+      const saved = await window.electronAPI.app.setConfig(localConfig);
+      onConfigChange(saved);
+      setHasChanges(false);
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const resetConfig = () => {
+    setLocalConfig(config);
+    setHasChanges(false);
+  };
+
+  const chooseBinaryPath = async () => {
+    const result = await window.electronAPI.app.choosePath({
+      properties: ['openFile'],
+      filters: [{ name: 'Executable', extensions: process.platform === 'win32' ? ['exe'] : ['*'] }]
+    });
+    if (!result.canceled && result.filePaths[0]) {
+      updateConfig({ customBinaryPath: result.filePaths[0] });
+    }
+  };
+
+  const checkForUpdates = () => {
+    window.electronAPI.update.check(true);
+  };
+
+  const downloadUpdate = () => {
+    window.electronAPI.update.download();
+  };
+
+  const installUpdate = () => {
+    window.electronAPI.update.install();
+  };
+
+  const tabs: { key: TabKey; label: string }[] = [
+    { key: 'general', label: 'General' },
+    { key: 'appearance', label: 'Appearance' },
+    { key: 'updates', label: 'Updates' },
+    { key: 'advanced', label: 'Advanced' }
+  ];
+
+  return (
+    <>
+      <div className="content-header">
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start' }}>
+          <div>
+            <h1>Settings</h1>
+            <p>Configure ccusage desktop application behavior</p>
+          </div>
+          <div style={{ display: 'flex', gap: '8px' }}>
+            <button className="btn btn-outline" onClick={resetConfig} disabled={!hasChanges || saving}>
+              Reset
+            </button>
+            <button className="btn btn-primary" onClick={saveConfig} disabled={!hasChanges || saving}>
+              {saving ? (
+                <>
+                  <span className="spinner" style={{ width: '14px', height: '14px', borderWidth: '2px' }} />
+                  Saving...
+                </>
+              ) : 'Save Changes'}
+            </button>
+          </div>
+        </div>
+      </div>
+      <div className="content-body">
+        <div className="tabs" style={{ marginTop: 0 }}>
+          {tabs.map((t) => (
+            <button
+              key={t.key}
+              className={`tab-item ${activeTab === t.key ? 'active' : ''}`}
+              onClick={() => setActiveTab(t.key)}
+            >
+              {t.label}
+            </button>
+          ))}
+        </div>
+
+        {activeTab === 'general' && (
+          <div className="card">
+            <div className="card-title" style={{ marginBottom: '16px' }}>General Settings</div>
+
+            <div className="setting-row">
+              <div className="setting-info">
+                <h4>Launch on Startup</h4>
+                <p>Automatically open ccusage when you log in to your computer</p>
+              </div>
+              <label className="toggle-switch">
+                <input
+                  type="checkbox"
+                  checked={localConfig.launchOnStartup}
+                  onChange={(e) => updateConfig({ launchOnStartup: e.target.checked })}
+                />
+                <span className="toggle-slider" />
+              </label>
+            </div>
+
+            <div className="setting-row">
+              <div className="setting-info">
+                <h4>Close to Tray</h4>
+                <p>Keep running in the background when window is closed</p>
+              </div>
+              <label className="toggle-switch">
+                <input
+                  type="checkbox"
+                  checked={localConfig.closeToTray}
+                  onChange={(e) => updateConfig({ closeToTray: e.target.checked })}
+                />
+                <span className="toggle-slider" />
+              </label>
+            </div>
+
+            <div className="setting-row">
+              <div className="setting-info">
+                <h4>Default Agent</h4>
+                <p>Agent used for quick reports and dashboard overview</p>
+              </div>
+              <select
+                className="form-select"
+                style={{ width: '160px' }}
+                value={localConfig.defaultAgent || DEFAULT_CONFIG.defaultAgent}
+                onChange={(e) => updateConfig({ defaultAgent: e.target.value })}
+              >
+                {AVAILABLE_AGENTS.map((a) => (
+                  <option key={a} value={a}>{a}</option>
+                ))}
+              </select>
+            </div>
+
+            <div className="setting-row">
+              <div className="setting-info">
+                <h4>Language</h4>
+                <p>Application display language</p>
+              </div>
+              <select
+                className="form-select"
+                style={{ width: '160px' }}
+                value={localConfig.language}
+                onChange={(e) => updateConfig({ language: e.target.value })}
+              >
+                <option value="en">English</option>
+                <option value="zh-CN">简体中文</option>
+                <option value="ja">日本語</option>
+              </select>
+            </div>
+          </div>
+        )}
+
+        {activeTab === 'appearance' && (
+          <div className="card">
+            <div className="card-title" style={{ marginBottom: '16px' }}>Appearance</div>
+
+            <div className="setting-row">
+              <div className="setting-info">
+                <h4>Theme</h4>
+                <p>Choose between light, dark, or system theme</p>
+              </div>
+              <select
+                className="form-select"
+                style={{ width: '160px' }}
+                value={localConfig.theme}
+                onChange={(e) => updateConfig({ theme: e.target.value as AppConfig['theme'] })}
+              >
+                <option value="system">System</option>
+                <option value="dark">Dark</option>
+                <option value="light">Light</option>
+              </select>
+            </div>
+
+            <div className="setting-row" style={{ borderBottom: 'none' }}>
+              <div className="setting-info">
+                <h4>Preview</h4>
+                <p>Current theme preview with UI sample</p>
+              </div>
+            </div>
+            <div style={{
+              display: 'flex',
+              gap: '12px',
+              marginTop: '12px',
+              padding: '16px',
+              backgroundColor: 'var(--bg-secondary)',
+              borderRadius: 'var(--border-radius)',
+              border: '1px solid var(--border-color)'
+            }}>
+              <button className="btn btn-primary btn-sm">Primary</button>
+              <button className="btn btn-secondary btn-sm">Secondary</button>
+              <button className="btn btn-outline btn-sm">Outline</button>
+              <span className="badge badge-success">Success</span>
+              <span className="badge badge-error">Error</span>
+              <span className="badge badge-info">Info</span>
+            </div>
+          </div>
+        )}
+
+        {activeTab === 'updates' && (
+          <div className="card">
+            <div className="card-title" style={{ marginBottom: '16px' }}>Updates</div>
+
+            <div className="setting-row">
+              <div className="setting-info">
+                <h4>Auto Check for Updates</h4>
+                <p>Automatically check for new versions on app launch</p>
+              </div>
+              <label className="toggle-switch">
+                <input
+                  type="checkbox"
+                  checked={localConfig.autoCheckUpdates}
+                  onChange={(e) => updateConfig({ autoCheckUpdates: e.target.checked })}
+                />
+                <span className="toggle-slider" />
+              </label>
+            </div>
+
+            <div className="setting-row" style={{ borderBottom: 'none' }}>
+              <div className="setting-info">
+                <h4>Current Version</h4>
+                <p>
+                  Installed: v{systemInfo?.appVersion || '0.0.0'}
+                  {updateStatus?.latestVersion && updateStatus.latestVersion !== systemInfo?.appVersion && (
+                    <> · Latest: v{updateStatus.latestVersion}</>
+                  )}
+                </p>
+              </div>
+              <div style={{ display: 'flex', gap: '8px' }}>
+                {updateStatus?.available && !updateStatus.downloading && !updateStatus.downloaded && (
+                  <button className="btn btn-primary btn-sm" onClick={downloadUpdate}>
+                    Download Update
+                  </button>
+                )}
+                {updateStatus?.downloading && (
+                  <span className="badge badge-info" style={{ height: '32px', padding: '0 12px', alignItems: 'center', display: 'inline-flex' }}>
+                    Downloading {Math.round(updateStatus.downloadProgress)}%
+                  </span>
+                )}
+                {updateStatus?.downloaded && (
+                  <button className="btn btn-primary btn-sm" onClick={installUpdate}>
+                    Install & Restart
+                  </button>
+                )}
+                <button
+                  className="btn btn-secondary btn-sm"
+                  onClick={checkForUpdates}
+                  disabled={updateStatus?.checking || updateStatus?.downloading}
+                >
+                  {updateStatus?.checking ? (
+                    <>
+                      <span className="spinner" style={{ width: '12px', height: '12px', borderWidth: '2px' }} />
+                      Checking...
+                    </>
+                  ) : 'Check Now'}
+                </button>
+              </div>
+            </div>
+
+            {updateStatus?.error && (
+              <div className="alert alert-error" style={{ marginTop: '16px' }}>
+                {updateStatus.error}
+              </div>
+            )}
+
+            {updateStatus?.downloading && (
+              <div style={{ marginTop: '16px' }}>
+                <div className="progress-bar">
+                  <div className="progress-fill" style={{ width: `${updateStatus.downloadProgress}%` }} />
+                </div>
+              </div>
+            )}
+          </div>
+        )}
+
+        {activeTab === 'advanced' && (
+          <>
+            <div className="card">
+              <div className="card-title" style={{ marginBottom: '16px' }}>CLI Binary</div>
+
+              <div className="form-group">
+                <label className="form-label">Custom Binary Path (optional)</label>
+                <div style={{ display: 'flex', gap: '8px' }}>
+                  <input
+                    type="text"
+                    className="form-input"
+                    placeholder="Path to ccusage native binary"
+                    value={localConfig.customBinaryPath || ''}
+                    onChange={(e) => updateConfig({ customBinaryPath: e.target.value })}
+                  />
+                  <button className="btn btn-secondary" onClick={chooseBinaryPath}>
+                    Browse
+                  </button>
+                </div>
+                <div className="form-help">
+                  Leave empty to use the bundled binary. Current resolved path:
+                  <code style={{ display: 'block', marginTop: '4px', padding: '4px 8px', backgroundColor: 'var(--bg-tertiary)', borderRadius: '4px' }}>
+                    {cliPath || '(not found)'}
+                  </code>
+                </div>
+              </div>
+            </div>
+
+            <div className="card">
+              <div className="card-title" style={{ marginBottom: '16px' }}>System Information</div>
+              <div style={{ display: 'grid', gap: '8px' }}>
+                {[
+                  ['Platform', systemInfo?.platform || '—'],
+                  ['Architecture', systemInfo?.arch || '—'],
+                  ['OS Version', systemInfo?.version || '—'],
+                  ['Electron', systemInfo?.electronVersion || '—'],
+                  ['Node.js', systemInfo?.nodeVersion || '—'],
+                  ['App Version', systemInfo?.appVersion || '—'],
+                  ['Home Dir', systemInfo?.homeDir || '—'],
+                  ['App Data', systemInfo?.appDataDir || '—']
+                ].map(([label, value]) => (
+                  <div key={label} style={{
+                    display: 'flex',
+                    justifyContent: 'space-between',
+                    padding: '8px 12px',
+                    backgroundColor: 'var(--bg-secondary)',
+                    borderRadius: 'var(--border-radius-sm)',
+                    fontSize: '13px'
+                  }}>
+                    <span style={{ color: 'var(--text-secondary)' }}>{label}</span>
+                    <code style={{ fontFamily: 'var(--font-mono)', fontSize: '12px', wordBreak: 'break-all', maxWidth: '60%', textAlign: 'right' }}>
+                      {value}
+                    </code>
+                  </div>
+                ))}
+              </div>
+
+              <div style={{ display: 'flex', gap: '8px', marginTop: '16px' }}>
+                <button
+                  className="btn btn-outline btn-sm"
+                  onClick={() => window.electronAPI.app.showItemInFolder('config')}
+                >
+                  Show Config File
+                </button>
+                <button
+                  className="btn btn-outline btn-sm"
+                  onClick={() => systemInfo && window.electronAPI.app.openPath(systemInfo.appDataDir)}
+                >
+                  Open App Data
+                </button>
+              </div>
+            </div>
+          </>
+        )}
+      </div>
+    </>
+  );
+}

@@ -1,0 +1,36 @@
+{
+	"name": "cloudflare-redirect-parser",
+	"description": "Parse Cloudflare's _redirects file",
+	"version": "1.0.0",
+	"license": "MIT",
+	"author": "Bjorn Lu",
+	"type": "module",
+	"types": "./index.d.ts",
+	"exports": {
+		".": {
+			"types": "./index.d.ts",
+			"import": "./index.js"
+		}
+	},
+	"files": [
+    "index.js",
+    "index.d.ts"
+  ],
+  "funding": "https://bjornlu.com/sponsor",
+  "homepage": "https://github.com/bluwy/cloudflare-redirect-parser",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/bluwy/cloudflare-redirect-parser.git"
+  },
+  "bugs": {
+    "url": "https://github.com/bluwy/cloudflare-redirect-parser/issues"
+  },
+  "keywords": [
+    "cloudflare",
+    "redirect",
+    "parser"
+  ],
+  "scripts": {
+    "test": "node --test tests/test.js"
+  }
+}

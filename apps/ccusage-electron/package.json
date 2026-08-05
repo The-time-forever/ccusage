@@ -1,0 +1,140 @@
+{
+  "name": "ccusage-electron",
+  "version": "20.0.19",
+  "description": "ccusage Desktop Application - Analyze coding agent CLI token usage and costs",
+  "main": "dist/main/main.js",
+  "author": "ccusage",
+  "license": "MIT",
+  "homepage": "https://github.com/ccusage/ccusage#readme",
+  "private": true,
+  "engines": {
+    "node": ">=24.18.1"
+  },
+  "scripts": {
+    "dev": "concurrently \"pnpm:dev:main\" \"pnpm:dev:renderer\" \"pnpm:dev:electron\"",
+    "dev:main": "tsc -p tsconfig.main.json --watch",
+    "dev:renderer": "vite",
+    "dev:electron": "wait-on dist/main/main.js && electron .",
+    "build": "pnpm build:main && pnpm build:renderer",
+    "build:main": "tsc -p tsconfig.main.json",
+    "build:renderer": "vite build",
+    "start": "electron .",
+    "pack": "pnpm build && electron-builder --dir",
+    "dist": "pnpm build && electron-builder",
+    "dist:win": "pnpm build && electron-builder --win",
+    "dist:mac": "pnpm build && electron-builder --mac",
+    "dist:linux": "pnpm build && electron-builder --linux",
+    "release": "pnpm build && electron-builder --publish always",
+    "lint": "eslint .",
+    "typecheck": "tsc --noEmit -p tsconfig.json && tsc --noEmit -p tsconfig.main.json"
+  },
+  "dependencies": {
+    "electron-updater": "^6.8.9"
+  },
+  "devDependencies": {
+    "@types/node": "catalog:types",
+    "@types/react": "catalog:types",
+    "@types/react-dom": "catalog:types",
+    "@vitejs/plugin-react": "catalog:electron",
+    "concurrently": "catalog:electron",
+    "electron": "catalog:electron",
+    "electron-builder": "catalog:electron",
+    "react": "catalog:electron",
+    "react-dom": "catalog:electron",
+    "react-router-dom": "catalog:electron",
+    "typescript": "catalog:electron",
+    "vite": "catalog:electron",
+    "wait-on": "catalog:electron",
+    "@typescript-eslint/eslint-plugin": "catalog:electron",
+    "@typescript-eslint/parser": "catalog:electron",
+    "eslint": "catalog:electron"
+  },
+  "build": {
+    "appId": "com.ccusage.desktop",
+    "productName": "ccusage",
+    "directories": {
+      "output": "release",
+      "buildResources": "build"
+    },
+    "files": [
+      "dist/**/*",
+      "package.json"
+    ],
+    "extraResources": [
+      {
+        "from": "../../packages",
+        "to": "binaries",
+        "filter": [
+          "**/ccusage-*/**/*"
+        ]
+      }
+    ],
+    "win": {
+      "target": [
+        {
+          "target": "nsis",
+          "arch": ["x64", "arm64"]
+        },
+        {
+          "target": "portable",
+          "arch": ["x64", "arm64"]
+        }
+      ],
+      "icon": "build/icon.ico",
+      "artifactName": "${productName}-${version}-${arch}.${ext}"
+    },
+    "nsis": {
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "ccusage"
+    },
+    "mac": {
+      "target": [
+        {
+          "target": "dmg",
+          "arch": ["x64", "arm64"]
+        },
+        {
+          "target": "zip",
+          "arch": ["x64", "arm64"]
+        }
+      ],
+      "icon": "build/icon.icns",
+      "category": "public.app-category.developer-tools",
+      "hardenedRuntime": true,
+      "gatekeeperAssess": false,
+      "entitlements": "build/entitlements.mac.plist",
+      "entitlementsInherit": "build/entitlements.mac.plist"
+    },
+    "linux": {
+      "target": [
+        {
+          "target": "AppImage",
+          "arch": ["x64", "arm64"]
+        },
+        {
+          "target": "deb",
+          "arch": ["x64", "arm64"]
+        },
+        {
+          "target": "rpm",
+          "arch": ["x64", "arm64"]
+        }
+      ],
+      "icon": "build/icon.png",
+      "category": "Development",
+      "desktop": {
+        "Name": "ccusage",
+        "Comment": "Analyze coding agent CLI token usage and costs",
+        "Categories": "Development;Utility;"
+      }
+    },
+    "publish": {
+      "provider": "github",
+      "owner": "ccusage",
+      "repo": "ccusage"
+    }
+  }
+}

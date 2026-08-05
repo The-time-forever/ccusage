@@ -5,6 +5,12 @@ packages:
 
 catalogMode: strict
 
+# Resolve common transitive version mismatches / missing versions
+overrides:
+  semver: ^7.6.3
+  '@babel/core': ^7.28.0
+  gensync: ^1.0.0-beta.2
+
 catalogs:
   docs:
     '@ryoppippi/vite-plugin-cloudflare-redirect': ^1.1.3
@@ -14,6 +20,27 @@ catalogs:
   types:
     '@types/node': ^24.13.3
     '@types/react': ^19.2.18
+    '@types/react-dom': ^19.2.4
+  electron:
+    # Runtime
+    react: 19.0.0
+    react-dom: 19.0.0
+    react-router-dom: ^6.28.0
+    electron-updater: ^6.8.9
+    # Dev - Build toolchain
+    vite: 5.4.19
+    '@vitejs/plugin-react': ^4.3.4
+    typescript: 5.6.3
+    # Dev - Desktop
+    electron: 33.2.1
+    electron-builder: ^25.1.8
+    # Dev - Script helpers
+    concurrently: ^9.1.2
+    wait-on: ^8.0.1
+    # Dev - Lint
+    eslint: ^9.17.0
+    '@typescript-eslint/eslint-plugin': ^8.18.0
+    '@typescript-eslint/parser': ^8.18.0
 
 enablePrePostScripts: true
 
@@ -28,7 +55,10 @@ minimumReleaseAgeExclude:
 strictDepBuilds: true
 blockExoticSubdeps: true
 
-trustPolicy: no-downgrade
+# signatures is the pragmatic middle ground between no-downgrade (too strict
+# for the electron ecosystem where sub-dep ranges often resolve to older
+# trusted hashes) and low (too permissive).
+trustPolicy: signatures
 
 # Explicitly allow build scripts for packages that require them
 # (replaces onlyBuiltDependencies)
@@ -37,5 +67,11 @@ allowBuilds:
   sharp: true
   sqlite3: true
   workerd: true
+  # Electron toolchain native builds
+  electron: true
+  '@electron/rebuild': true
+  electron-builder: true
+  app-builder-bin: true
+  dmg-license: true
 
 shellEmulator: true

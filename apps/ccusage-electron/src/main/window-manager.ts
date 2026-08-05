@@ -1,0 +1,142 @@
+import { BrowserWindow, app, screen } from 'electron';
+import path from 'path';
+import { AppConfig } from '../shared/types';
+
+export class WindowManager {
+  private mainWindow: BrowserWindow | null = null;
+  private isAlwaysOnTop = false;
+  private isDev: boolean;
+  private readonly getIsQuitting: () => boolean;
+
+  constructor(getIsQuitting: () => boolean) {
+    this.isDev = process.env.NODE_ENV === 'development' || !app.isPackaged;
+    this.getIsQuitting = getIsQuitting;
+  }
+
+  public createMainWindow(config: AppConfig): BrowserWindow {
+    const primaryDisplay = screen.getPrimaryDisplay();
+    const { width, height } = primaryDisplay.workAreaSize;
+
+    const windowWidth = Math.min(1200, width);
+    const windowHeight = Math.min(800, height);
+
+    this.mainWindow = new BrowserWindow({
+      width: windowWidth,
+      height: windowHeight,
+      minWidth: 800,
+      minHeight: 600,
+      backgroundColor: '#1a1a2e',
+      title: 'ccusage',
+      show: false,
+      frame: false,
+      autoHideMenuBar: true,
+      titleBarStyle: process.platform === 'darwin' ? 'hiddenInset' : 'hidden',
+      webPreferences: {
+        preload: path.join(__dirname, '../preload/preload.js'),
+        contextIsolation: true,
+        nodeIntegration: false,
+        sandbox: true,
+        webSecurity: true,
+        allowRunningInsecureContent: false
+      }
+    });
+
+    this.setupWindowEvents(config);
+    this.loadContent();
+
+    this.mainWindow.once('ready-to-show', () => {
+      this.mainWindow?.show();
+      this.mainWindow?.focus();
+    });
+
+    return this.mainWindow;
+  }
+
+  private setupWindowEvents(config: AppConfig): void {
+    if (!this.mainWindow) return;
+
+    this.mainWindow.on('close', (e) => {
+      if (config.closeToTray && !this.getIsQuitting()) {
+        e.preventDefault();
+        this.mainWindow?.hide();
+      }
+    });
+
+    this.mainWindow.on('closed', () => {
+      this.mainWindow = null;
+    });
+  }
+
+  private loadContent(): void {
+    if (!this.mainWindow) return;
+
+    if (this.isDev) {
+      const rendererUrl = process.env.VITE_DEV_SERVER_URL || 'http://localhost:5173';
+      this.mainWindow.loadURL(rendererUrl).catch((err) => {
+        console.error('Failed to load dev server:', err);
+        this.loadFallbackContent();
+      });
+    } else {
+      const rendererPath = path.join(__dirname, '../renderer/index.html');
+      this.mainWindow.loadFile(rendererPath).catch((err) => {
+        console.error('Failed to load renderer:', err);
+        this.loadFallbackContent();
+      });
+    }
+  }
+
+  private loadFallbackContent(): void {
+    if (!this.mainWindow) return;
+    this.mainWindow.loadURL('data:text/html;charset=utf-8,' + encodeURIComponent(
+      `<html><body style="background:#1a1a2e;color:#fff;font-family:system-ui;display:flex;align-items:center;justify-content:center;height:100vh;margin:0;text-align:center;">
+        <div>
+          <h1>ccusage</h1>
+          <p>Application loading...</p>
+          <p>If this persists, please restart the app.</p>
+        </div>
+      </body></html>`
+    ));
+  }
+
+  public getMainWindow(): BrowserWindow | null {
+    return this.mainWindow;
+  }
+
+  public showMainWindow(): void {
+    if (!this.mainWindow) return;
+    if (this.mainWindow.isMinimized()) {
+      this.mainWindow.restore();
+    }
+    this.mainWindow.show();
+    this.mainWindow.focus();
+  }
+
+  public toggleAlwaysOnTop(): boolean {
+    if (!this.mainWindow) return this.isAlwaysOnTop;
+    this.isAlwaysOnTop = !this.isAlwaysOnTop;
+    this.mainWindow.setAlwaysOnTop(this.isAlwaysOnTop, 'floating');
+    return this.isAlwaysOnTop;
+  }
+
+  public isWindowAlwaysOnTop(): boolean {
+    return this.isAlwaysOnTop;
+  }
+
+  public minimize(): void {
+    this.mainWindow?.minimize();
+  }
+
+  public toggleMaximize(): void {
+    if (!this.mainWindow) return;
+    if (this.mainWindow.isMaximized()) {
+      this.mainWindow.unmaximize();
+    } else {
+      this.mainWindow.maximize();
+    }
+  }
+
+  public close(): void {
+    if (!this.mainWindow) return;
+    this.mainWindow.close();
+  }
+}
