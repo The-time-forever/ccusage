@@ -1,6 +1,9 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { AppConfig, UpdateStatus, SystemInfo } from '@shared/types';
-import { AVAILABLE_AGENTS, DEFAULT_CONFIG } from '@shared/constants';
+import { AVAILABLE_AGENTS, DEFAULT_CONFIG, ALL_AGENTS } from '@shared/constants';
+import SelectDropdown from '@renderer/components/SelectDropdown';
+import { useCachedReport } from '@renderer/hooks/use-cached-report';
+import { computeSinceDate, extractDetectedAgents, parseReportJson } from '@renderer/utils/chart-helpers';
 
 interface SettingsProps {
   config: AppConfig;
@@ -17,6 +20,28 @@ export default function Settings({ config, onConfigChange }: SettingsProps) {
   const [updateStatus, setUpdateStatus] = useState<UpdateStatus | null>(null);
   const [systemInfo, setSystemInfo] = useState<SystemInfo | null>(null);
   const [cliPath, setCliPath] = useState('');
+
+  // --- Agent discovery: fetch all-agent data to populate the Default Agent dropdown ---
+  const agentDiscoverySince = useMemo(() => computeSinceDate('monthly'), []);
+
+  const agentDiscoveryOptions = useMemo(
+    () => ({ period: 'daily' as const, json: true, since: agentDiscoverySince }),
+    [agentDiscoverySince]
+  );
+
+  const { result: agentDiscoveryResult } = useCachedReport(agentDiscoveryOptions);
+
+  const detectedAgents = useMemo(() => {
+    const agentList = (!agentDiscoveryResult?.success || !agentDiscoveryResult.stdout)
+      ? [...AVAILABLE_AGENTS]
+      : (() => {
+          const parsed = parseReportJson(agentDiscoveryResult.stdout);
+          if (!parsed) return [...AVAILABLE_AGENTS];
+          const agents = extractDetectedAgents(parsed.allEntries);
+          return agents.length > 0 ? agents : [...AVAILABLE_AGENTS];
+        })();
+    return [ALL_AGENTS, ...agentList] as readonly string[];
+  }, [agentDiscoveryResult]);
 
   useEffect(() => {
     setLocalConfig(config);
@@ -162,16 +187,12 @@ export default function Settings({ config, onConfigChange }: SettingsProps) {
                 <h4>Default Agent</h4>
                 <p>Agent used for quick reports and dashboard overview</p>
               </div>
-              <select
-                className="form-select"
-                style={{ width: '160px' }}
+              <SelectDropdown
+                options={detectedAgents}
                 value={localConfig.defaultAgent || DEFAULT_CONFIG.defaultAgent}
-                onChange={(e) => updateConfig({ defaultAgent: e.target.value })}
-              >
-                {AVAILABLE_AGENTS.map((a) => (
-                  <option key={a} value={a}>{a}</option>
-                ))}
-              </select>
+                onChange={(v) => updateConfig({ defaultAgent: v })}
+                align="right"
+              />
             </div>
 
             <div className="setting-row">
@@ -179,16 +200,12 @@ export default function Settings({ config, onConfigChange }: SettingsProps) {
                 <h4>Language</h4>
                 <p>Application display language</p>
               </div>
-              <select
-                className="form-select"
-                style={{ width: '160px' }}
+              <SelectDropdown
+                options={['en', 'zh-CN', 'ja']}
                 value={localConfig.language}
-                onChange={(e) => updateConfig({ language: e.target.value })}
-              >
-                <option value="en">English</option>
-                <option value="zh-CN">简体中文</option>
-                <option value="ja">日本語</option>
-              </select>
+                onChange={(v) => updateConfig({ language: v })}
+                align="right"
+              />
             </div>
           </div>
         )}
@@ -202,16 +219,12 @@ export default function Settings({ config, onConfigChange }: SettingsProps) {
                 <h4>Theme</h4>
                 <p>Choose between light, dark, or system theme</p>
               </div>
-              <select
-                className="form-select"
-                style={{ width: '160px' }}
+              <SelectDropdown
+                options={['system', 'dark', 'light']}
                 value={localConfig.theme}
-                onChange={(e) => updateConfig({ theme: e.target.value as AppConfig['theme'] })}
-              >
-                <option value="system">System</option>
-                <option value="dark">Dark</option>
-                <option value="light">Light</option>
-              </select>
+                onChange={(v) => updateConfig({ theme: v as AppConfig['theme'] })}
+                align="right"
+              />
             </div>
 
             <div className="setting-row" style={{ borderBottom: 'none' }}>

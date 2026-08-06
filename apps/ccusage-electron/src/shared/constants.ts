@@ -1,5 +1,6 @@
 export const APP_NAME = 'ccusage';
 export const APP_ID = 'com.ccusage.desktop';
+export const ALL_AGENTS = 'all';
 export const DEFAULT_CONFIG = {
   theme: 'system' as const,
   language: 'en',

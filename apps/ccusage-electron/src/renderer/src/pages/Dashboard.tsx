@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import type { AppConfig } from '@shared/types';
-import { AVAILABLE_AGENTS } from '@shared/constants';
+import { AVAILABLE_AGENTS, ALL_AGENTS } from '@shared/constants';
 import {
   parseReportJson,
   formatCost,
@@ -39,7 +39,7 @@ const HEATMAP_WINDOW_DAYS = 365;
 export default function Dashboard({ config }: DashboardProps) {
   const navigate = useNavigate();
   const [cliVersion, setCliVersion] = useState('unknown');
-  const [quickAgent, setQuickAgent] = useState(config.defaultAgent || 'codex');
+  const [quickAgent, setQuickAgent] = useState(config.defaultAgent || ALL_AGENTS);
   const [granularity, setGranularity] = useState<Granularity>('daily');
   const [chartView, setChartView] = useState<ChartView>('trend');
 
@@ -49,8 +49,14 @@ export default function Dashboard({ config }: DashboardProps) {
   const sinceDate = useMemo(() => computeSinceDate(granularity), [granularity]);
 
   // Fetch daily data from the CLI scoped to the granularity window.
+  // When agent is 'all', we omit the agent parameter to get combined data.
   const reportOptions = useMemo(
-    () => ({ agent: quickAgent, period: 'daily' as const, json: true, since: sinceDate }),
+    () => ({
+      agent: quickAgent === ALL_AGENTS ? undefined : quickAgent,
+      period: 'daily' as const,
+      json: true,
+      since: sinceDate
+    }),
     [quickAgent, sinceDate]
   );
 
@@ -85,16 +91,21 @@ export default function Dashboard({ config }: DashboardProps) {
 
   // Dynamically discovered agent list from the all-agent Heat Map data.
   // Falls back to the hardcoded list when Heat Map data has not been loaded yet.
+  // Prepend 'all' option to allow viewing combined data across all agents.
   const detectedAgents = useMemo(() => {
-    if (!heatmapParsed || heatmapEntries.length === 0) return AVAILABLE_AGENTS as readonly string[];
-    const agents = extractDetectedAgents(heatmapParsed.allEntries);
-    return agents.length > 0 ? agents : AVAILABLE_AGENTS as readonly string[];
+    const agentList = (!heatmapParsed || heatmapEntries.length === 0)
+      ? [...AVAILABLE_AGENTS]
+      : (() => {
+          const agents = extractDetectedAgents(heatmapParsed.allEntries);
+          return agents.length > 0 ? agents : [...AVAILABLE_AGENTS];
+        })();
+    return [ALL_AGENTS, ...agentList] as readonly string[];
   }, [heatmapParsed, heatmapEntries]);
 
   // Ensure quickAgent stays valid when the dynamic list changes
   useEffect(() => {
     if (detectedAgents.length > 0 && !detectedAgents.includes(quickAgent)) {
-      setQuickAgent(detectedAgents[0]);
+      setQuickAgent(ALL_AGENTS);
     }
   }, [detectedAgents, quickAgent]);
 
@@ -191,7 +202,7 @@ export default function Dashboard({ config }: DashboardProps) {
           <div className="stat-card">
             <div className="stat-label">CLI Version</div>
             <div className="stat-value" style={{ fontSize: '18px' }}>{cliVersion}</div>
-            <div className="stat-change">Agent: {quickAgent}</div>
+            <div className="stat-change">Agent: {quickAgent === ALL_AGENTS ? 'All Agents' : quickAgent}</div>
           </div>
         </div>
 
@@ -223,6 +234,7 @@ export default function Dashboard({ config }: DashboardProps) {
                 options={detectedAgents}
                 value={quickAgent}
                 onChange={setQuickAgent}
+                align="right"
               />
             </div>
           </div>
@@ -392,7 +404,7 @@ export default function Dashboard({ config }: DashboardProps) {
             </button>
             <button
               className="btn btn-secondary"
-              onClick={() => window.electronAPI.app.openExternal('https://ccusage.com/guide/')}
+              onClick={() => window.electronAPI.app.openExternal('https://ccusage.com/guide/getting-started')}
             >
               Documentation
             </button>

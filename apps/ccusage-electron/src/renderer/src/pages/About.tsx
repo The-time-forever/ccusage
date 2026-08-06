@@ -14,7 +14,7 @@ export default function About() {
   }, []);
 
   const links = [
-    { label: 'Documentation', url: 'https://github.com/ccusage/ccusage#readme' },
+    { label: 'Documentation', url: 'https://ccusage.com/guide/' },
     { label: 'GitHub Repository', url: 'https://github.com/ccusage/ccusage' },
     { label: 'Report an Issue', url: 'https://github.com/ccusage/ccusage/issues' },
     { label: 'Community Projects', url: 'https://github.com/ccusage/ccusage/discussions' },
@@ -33,7 +33,7 @@ export default function About() {
             width: '80px',
             height: '80px',
             borderRadius: '20px',
-            background: 'linear-gradient(135deg, var(--accent-primary), var(--accent-secondary))',
+            backgroundColor: '#D97757',
             display: 'inline-flex',
             alignItems: 'center',
             justifyContent: 'center',
@@ -104,7 +104,7 @@ export default function About() {
                 key={a}
                 className="btn btn-outline btn-sm"
                 style={{ justifyContent: 'center' }}
-                onClick={() => window.electronAPI.app.openExternal(`https://github.com/ccusage/ccusage/blob/main/docs/guide/${a}/index.md`)}
+                onClick={() => window.electronAPI.app.openExternal(`https://ccusage.com/guide/${a}/`)}
               >
                 {a}
               </button>

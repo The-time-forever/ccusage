@@ -29,27 +29,29 @@
     "typecheck": "tsc --noEmit -p tsconfig.json && tsc --noEmit -p tsconfig.main.json"
   },
   "dependencies": {
-    "electron-updater": "catalog:electron",
     "echarts": "catalog:electron",
-    "echarts-for-react": "catalog:electron"
+    "echarts-for-react": "catalog:electron",
+    "electron-updater": "catalog:electron"
   },
   "devDependencies": {
     "@types/node": "catalog:types",
     "@types/react": "catalog:types",
     "@types/react-dom": "catalog:types",
+    "@typescript-eslint/eslint-plugin": "catalog:electron",
+    "@typescript-eslint/parser": "catalog:electron",
     "@vitejs/plugin-react": "catalog:electron",
     "concurrently": "catalog:electron",
     "electron": "catalog:electron",
     "electron-builder": "catalog:electron",
+    "electron-icon-maker": "catalog:",
+    "eslint": "catalog:electron",
     "react": "catalog:electron",
     "react-dom": "catalog:electron",
     "react-router-dom": "catalog:electron",
+    "sharp": "catalog:",
     "typescript": "catalog:electron",
     "vite": "catalog:electron",
-    "wait-on": "catalog:electron",
-    "@typescript-eslint/eslint-plugin": "catalog:electron",
-    "@typescript-eslint/parser": "catalog:electron",
-    "eslint": "catalog:electron"
+    "wait-on": "catalog:electron"
   },
   "build": {
     "appId": "com.ccusage.desktop",
@@ -75,11 +77,17 @@
       "target": [
         {
           "target": "nsis",
-          "arch": ["x64", "arm64"]
+          "arch": [
+            "x64",
+            "arm64"
+          ]
         },
         {
           "target": "portable",
-          "arch": ["x64", "arm64"]
+          "arch": [
+            "x64",
+            "arm64"
+          ]
         }
       ],
       "icon": "build/icon.ico",
@@ -96,11 +104,17 @@
       "target": [
         {
           "target": "dmg",
-          "arch": ["x64", "arm64"]
+          "arch": [
+            "x64",
+            "arm64"
+          ]
         },
         {
           "target": "zip",
-          "arch": ["x64", "arm64"]
+          "arch": [
+            "x64",
+            "arm64"
+          ]
         }
       ],
       "icon": "build/icon.icns",
@@ -114,15 +128,24 @@
       "target": [
         {
           "target": "AppImage",
-          "arch": ["x64", "arm64"]
+          "arch": [
+            "x64",
+            "arm64"
+          ]
         },
         {
           "target": "deb",
-          "arch": ["x64", "arm64"]
+          "arch": [
+            "x64",
+            "arm64"
+          ]
         },
         {
           "target": "rpm",
-          "arch": ["x64", "arm64"]
+          "arch": [
+            "x64",
+            "arm64"
+          ]
         }
       ],
       "icon": "build/icon.png",

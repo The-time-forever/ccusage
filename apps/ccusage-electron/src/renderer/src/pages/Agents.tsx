@@ -3,21 +3,21 @@ import { AVAILABLE_AGENTS } from '@shared/constants';
 import { CliExecutionResult } from '@shared/types';
 
 const AGENT_INFO: Record<string, { description: string; docs: string }> = {
-  codex: { description: 'OpenAI Codex coding sessions', docs: 'https://github.com/ccusage/ccusage/blob/main/docs/guide/codex/index.md' },
-  claude: { description: 'Anthropic Claude Code sessions', docs: 'https://github.com/ccusage/ccusage/blob/main/docs/guide/claude/index.md' },
-  opencode: { description: 'OpenCode sessions', docs: 'https://github.com/ccusage/ccusage/blob/main/docs/guide/opencode/index.md' },
-  pi: { description: 'Cursor Pi sessions', docs: 'https://github.com/ccusage/ccusage/blob/main/docs/guide/pi/index.md' },
-  amp: { description: 'AMP sessions', docs: 'https://github.com/ccusage/ccusage/blob/main/docs/guide/amp/index.md' },
-  codebuff: { description: 'CodeBuff sessions', docs: 'https://github.com/ccusage/ccusage/blob/main/docs/guide/codebuff/index.md' },
-  copilot: { description: 'GitHub Copilot sessions', docs: 'https://github.com/ccusage/ccusage/blob/main/docs/guide/copilot/index.md' },
-  droid: { description: 'Droid sessions', docs: 'https://github.com/ccusage/ccusage/blob/main/docs/guide/droid/index.md' },
-  gemini: { description: 'Google Gemini sessions', docs: 'https://github.com/ccusage/ccusage/blob/main/docs/guide/gemini/index.md' },
-  goose: { description: 'Goose sessions', docs: 'https://github.com/ccusage/ccusage/blob/main/docs/guide/goose/index.md' },
-  hermes: { description: 'Hermes sessions', docs: 'https://github.com/ccusage/ccusage/blob/main/docs/guide/hermes/index.md' },
-  kilo: { description: 'Kilo sessions', docs: 'https://github.com/ccusage/ccusage/blob/main/docs/guide/kilo/index.md' },
-  kimi: { description: 'Kimi sessions', docs: 'https://github.com/ccusage/ccusage/blob/main/docs/guide/kimi/index.md' },
-  openclaw: { description: 'OpenClaw sessions', docs: 'https://github.com/ccusage/ccusage/blob/main/docs/guide/openclaw/index.md' },
-  qwen: { description: 'Qwen sessions', docs: 'https://github.com/ccusage/ccusage/blob/main/docs/guide/qwen/index.md' }
+  codex: { description: 'OpenAI Codex coding sessions', docs: 'https://ccusage.com/guide/codex/' },
+  claude: { description: 'Anthropic Claude Code sessions', docs: 'https://ccusage.com/guide/claude/' },
+  opencode: { description: 'OpenCode sessions', docs: 'https://ccusage.com/guide/opencode/' },
+  pi: { description: 'Cursor Pi sessions', docs: 'https://ccusage.com/guide/pi/' },
+  amp: { description: 'AMP sessions', docs: 'https://ccusage.com/guide/amp/' },
+  codebuff: { description: 'CodeBuff sessions', docs: 'https://ccusage.com/guide/codebuff/' },
+  copilot: { description: 'GitHub Copilot sessions', docs: 'https://ccusage.com/guide/copilot/' },
+  droid: { description: 'Droid sessions', docs: 'https://ccusage.com/guide/droid/' },
+  gemini: { description: 'Google Gemini sessions', docs: 'https://ccusage.com/guide/gemini/' },
+  goose: { description: 'Goose sessions', docs: 'https://ccusage.com/guide/goose/' },
+  hermes: { description: 'Hermes sessions', docs: 'https://ccusage.com/guide/hermes/' },
+  kilo: { description: 'Kilo sessions', docs: 'https://ccusage.com/guide/kilo/' },
+  kimi: { description: 'Kimi sessions', docs: 'https://ccusage.com/guide/kimi/' },
+  openclaw: { description: 'OpenClaw sessions', docs: 'https://ccusage.com/guide/openclaw/' },
+  qwen: { description: 'Qwen sessions', docs: 'https://ccusage.com/guide/qwen/' }
 };
 
 export default function Agents() {

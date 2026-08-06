@@ -1,13 +1,15 @@
-import { useState, useRef, useEffect, useCallback } from 'react';
+import React, { useState, useRef, useEffect, useCallback } from 'react';
 
 interface SelectDropdownProps {
   options: readonly string[];
   value: string;
   onChange: (value: string) => void;
   placeholder?: string;
+  style?: React.CSSProperties;
+  align?: 'left' | 'right';
 }
 
-export default function SelectDropdown({ options, value, onChange, placeholder }: SelectDropdownProps) {
+export default function SelectDropdown({ options, value, onChange, placeholder, style, align = 'left' }: SelectDropdownProps) {
   const [open, setOpen] = useState(false);
   const containerRef = useRef<HTMLDivElement>(null);
 
@@ -38,7 +40,7 @@ export default function SelectDropdown({ options, value, onChange, placeholder }
   };
 
   return (
-    <div ref={containerRef} style={{ position: 'relative' }}>
+    <div ref={containerRef} style={{ position: 'relative', ...style }}>
       <button
         type="button"
         className={`select-trigger ${open ? 'select-trigger-open' : ''}`}
@@ -48,21 +50,14 @@ export default function SelectDropdown({ options, value, onChange, placeholder }
         aria-expanded={open}
       >
         <span className="select-trigger-value">{value || placeholder || 'Select…'}</span>
-        <svg
-          className={`select-caret ${open ? 'select-caret-open' : ''}`}
-          viewBox="0 0 12 12"
-          fill="none"
-          stroke="currentColor"
-          strokeWidth="1.5"
-          strokeLinecap="round"
-          strokeLinejoin="round"
-        >
-          <path d="M3 4.5l3 3 3-3" />
-        </svg>
       </button>
 
       {open && (
-        <div className="select-dropdown" role="listbox">
+        <div
+          className="select-dropdown"
+          role="listbox"
+          style={align === 'right' ? { left: 'auto', right: 0 } : undefined}
+        >
           {options.map((opt) => {
             const selected = opt === value;
             return (

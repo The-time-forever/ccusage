@@ -443,15 +443,15 @@ textarea {
    ======================================== */
 
 .form-group {
-  margin-bottom: 20px;
+  margin-bottom: 0;
 }
 
 .form-label {
   display: block;
-  font-size: 13px;
+  font-size: 12px;
   font-weight: 500;
   color: var(--text-secondary);
-  margin-bottom: 8px;
+  margin-bottom: 4px;
 }
 
 .form-input,
@@ -486,6 +486,45 @@ textarea {
   gap: 20px;
 }
 
+.report-options-grid {
+  grid-template-columns: repeat(4, 1fr);
+  gap: 12px;
+}
+
+.report-options-second-row {
+  display: flex;
+  gap: 12px;
+  margin-top: 16px;
+}
+
+.json-toggle-group {
+  display: flex;
+  align-items: flex-end;
+}
+
+.json-toggle-row {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  width: 100%;
+  padding: 10px 14px;
+  background-color: var(--bg-secondary);
+  border-radius: var(--border-radius-sm);
+}
+
+.json-toggle-info h4 {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text-primary);
+  margin: 0;
+}
+
+.json-toggle-info p {
+  font-size: 12px;
+  color: var(--text-muted);
+  margin: 2px 0 0 0;
+}
+
 .form-help {
   font-size: 12px;
   color: var(--text-muted);
@@ -499,8 +538,8 @@ textarea {
 .select-trigger {
   display: inline-flex;
   align-items: center;
-  gap: 8px;
-  padding: 6px 28px 6px 12px;
+  gap: 4px;
+  padding: 4px 10px;
   background-color: var(--bg-elevated);
   border: 1px solid var(--border-color);
   border-radius: var(--border-radius-sm);
@@ -509,8 +548,9 @@ textarea {
   font-family: var(--font-family);
   cursor: pointer;
   transition: border-color var(--transition-fast), box-shadow var(--transition-fast);
-  min-width: 120px;
-  height: 32px;
+  width: 100%;
+  height: 30px;
+  box-sizing: border-box;
 }
 
 .select-trigger:hover {
@@ -533,21 +573,6 @@ textarea {
   flex: 1;
   text-align: left;
   color: var(--text-primary);
-}
-
-.select-caret {
-  position: absolute;
-  right: 10px;
-  top: 50%;
-  transform: translateY(-50%);
-  width: 12px;
-  height: 12px;
-  color: var(--text-muted);
-  transition: transform var(--transition-fast);
-}
-
-.select-caret-open {
-  transform: translateY(-50%) rotate(180deg);
 }
 
 .select-dropdown {
@@ -605,6 +630,186 @@ textarea {
 
 .select-option-label {
   flex: 1;
+}
+
+/* ========================================
+   Custom Date Picker
+   ======================================== */
+
+.date-picker-trigger {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 10px;
+  background-color: var(--bg-elevated);
+  border: 1px solid var(--border-color);
+  border-radius: var(--border-radius-sm);
+  color: var(--text-primary);
+  font-size: 13px;
+  font-family: var(--font-family);
+  cursor: pointer;
+  transition: border-color var(--transition-fast), box-shadow var(--transition-fast);
+  width: 100%;
+  height: 30px;
+  box-sizing: border-box;
+  text-align: left;
+}
+
+.date-picker-trigger:hover {
+  border-color: var(--border-color-strong);
+}
+
+.date-picker-trigger:focus,
+.date-picker-trigger:focus-visible {
+  outline: none;
+  border-color: var(--accent-primary);
+  box-shadow: 0 0 0 2px rgba(217, 119, 87, 0.12);
+}
+
+.date-picker-trigger-open {
+  border-color: var(--accent-primary);
+  box-shadow: 0 0 0 2px rgba(217, 119, 87, 0.12);
+}
+
+.date-picker-value {
+  flex: 1;
+  color: var(--text-primary);
+}
+
+.date-picker-panel {
+  position: absolute;
+  top: calc(100% + 4px);
+  left: 0;
+  min-width: 240px;
+  background-color: var(--bg-elevated);
+  border: 1px solid var(--border-color);
+  border-radius: 12px;
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.08);
+  padding: 12px;
+  z-index: 50;
+  font-family: var(--font-family);
+}
+
+.date-picker-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 8px;
+}
+
+.date-picker-title {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.date-picker-nav {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  background: none;
+  border: none;
+  border-radius: 6px;
+  cursor: pointer;
+  color: var(--text-muted);
+  transition: background-color var(--transition-fast), color var(--transition-fast);
+}
+
+.date-picker-nav:hover {
+  background-color: var(--bg-hover);
+  color: var(--text-primary);
+}
+
+.date-picker-weekdays {
+  display: grid;
+  grid-template-columns: repeat(7, 1fr);
+  gap: 2px;
+  margin-bottom: 4px;
+}
+
+.date-picker-weekday {
+  font-size: 10px;
+  font-weight: 500;
+  color: var(--text-muted);
+  text-align: center;
+  padding: 4px 0;
+  text-transform: uppercase;
+  letter-spacing: 0.5px;
+}
+
+.date-picker-grid {
+  display: grid;
+  grid-template-columns: repeat(7, 1fr);
+  gap: 2px;
+}
+
+.date-picker-cell,
+.date-picker-cell-empty {
+  width: 30px;
+  height: 30px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 6px;
+  font-size: 12px;
+  color: var(--text-primary);
+  cursor: pointer;
+  transition: background-color var(--transition-fast), color var(--transition-fast);
+  background: none;
+  border: none;
+  font-family: var(--font-family);
+}
+
+.date-picker-cell-empty {
+  cursor: default;
+  visibility: hidden;
+}
+
+.date-picker-cell:hover {
+  background-color: var(--accent-primary-soft);
+}
+
+.date-picker-cell-selected {
+  background-color: var(--accent-primary);
+  color: #FFFFFF;
+  font-weight: 600;
+}
+
+.date-picker-cell-selected:hover {
+  background-color: var(--accent-primary-hover);
+}
+
+.date-picker-cell-today:not(.date-picker-cell-selected) {
+  border: 1px solid var(--accent-primary);
+  color: var(--accent-primary);
+}
+
+.date-picker-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 4px;
+  margin-top: 10px;
+  padding-top: 8px;
+  border-top: 1px solid var(--border-color);
+}
+
+.date-picker-action {
+  padding: 4px 10px;
+  font-size: 12px;
+  font-weight: 500;
+  background: none;
+  border: none;
+  border-radius: 6px;
+  cursor: pointer;
+  color: var(--accent-primary);
+  transition: background-color var(--transition-fast);
+  font-family: var(--font-family);
+}
+
+.date-picker-action:hover {
+  background-color: var(--accent-primary-soft);
 }
 
 /* ========================================

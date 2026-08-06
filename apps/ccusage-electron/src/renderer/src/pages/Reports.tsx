@@ -1,12 +1,13 @@
 import { useCallback, useMemo, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import type { AppConfig, ReportOptions } from '@shared/types';
-import { AVAILABLE_AGENTS, REPORT_PERIODS } from '@shared/constants';
-import { parseReportJson, formatCost, formatNumber } from '@renderer/utils/chart-helpers';
+import { AVAILABLE_AGENTS, REPORT_PERIODS, ALL_AGENTS } from '@shared/constants';
+import { parseReportJson, formatCost, formatNumber, extractDetectedAgents, computeSinceDate } from '@renderer/utils/chart-helpers';
 import { useCachedReport } from '@renderer/hooks/use-cached-report';
 import BarChart from '@renderer/components/charts/BarChart';
 import LineChart from '@renderer/components/charts/LineChart';
-import HeatMapChart from '@renderer/components/charts/HeatMapChart';
+import SelectDropdown from '@renderer/components/SelectDropdown';
+import DatePicker from '@renderer/components/DatePicker';
 
 /**
  * Copy a string to the clipboard.
@@ -50,7 +51,7 @@ type TabKey = 'output' | 'json' | 'raw-command' | 'charts';
 
 export default function Reports(_props: ReportsProps) {
   const [searchParams, setSearchParams] = useSearchParams();
-  const [agent, setAgent] = useState(searchParams.get('agent') || 'codex');
+  const [agent, setAgent] = useState(searchParams.get('agent') || ALL_AGENTS);
   const [period, setPeriod] = useState<ReportOptions['period']>(
     (searchParams.get('period') as ReportOptions['period']) || 'daily'
   );
@@ -59,11 +60,11 @@ export default function Reports(_props: ReportsProps) {
   const [project, setProject] = useState(searchParams.get('project') || '');
   const [asJson, setAsJson] = useState(true);
   const [activeTab, setActiveTab] = useState<TabKey>('charts');
-  const [chartView, setChartView] = useState<'heatmap' | 'bar' | 'line'>('heatmap');
+  const [chartView, setChartView] = useState<'bar' | 'line'>('bar');
 
   const reportOptions = useMemo<ReportOptions>(
     () => ({
-      agent,
+      agent: agent === ALL_AGENTS ? undefined : agent,
       period,
       since: since || undefined,
       until: until || undefined,
@@ -77,6 +78,34 @@ export default function Reports(_props: ReportsProps) {
   // "Generate Report" (which calls refresh). Cached entries are reused
   // instantly when the same options are revisited.
   const { result, loading, lastUpdatedLabel, refresh } = useCachedReport(reportOptions, false);
+
+  // --- Agent discovery: fetch all-agent data to populate the Agent dropdown ---
+  const agentDiscoverySince = useMemo(() => {
+    const d = computeSinceDate('monthly');
+    return d;
+  }, []);
+
+  const agentDiscoveryOptions = useMemo(
+    () => ({ period: 'daily' as const, json: true, since: agentDiscoverySince }),
+    [agentDiscoverySince]
+  );
+
+  const { result: agentDiscoveryResult } = useCachedReport(agentDiscoveryOptions, false);
+
+  const agentDiscoveryParsed = useMemo(() => {
+    if (!agentDiscoveryResult?.success || !agentDiscoveryResult.stdout) return null;
+    return parseReportJson(agentDiscoveryResult.stdout);
+  }, [agentDiscoveryResult]);
+
+  const detectedAgents = useMemo(() => {
+    const agentList = !agentDiscoveryParsed
+      ? [...AVAILABLE_AGENTS]
+      : (() => {
+          const agents = extractDetectedAgents(agentDiscoveryParsed.allEntries);
+          return agents.length > 0 ? agents : [...AVAILABLE_AGENTS];
+        })();
+    return [ALL_AGENTS, ...agentList] as readonly string[];
+  }, [agentDiscoveryParsed]);
 
   const updateUrlParams = useCallback(() => {
     const params: Record<string, string> = { agent, period: period ?? 'daily' };
@@ -99,7 +128,7 @@ export default function Reports(_props: ReportsProps) {
 
   const getCommand = (): string => {
     const parts = ['ccusage'];
-    if (agent) parts.push(agent);
+    if (agent && agent !== ALL_AGENTS) parts.push(agent);
     if (period) parts.push(period);
     if (since) parts.push('--since', since);
     if (until) parts.push('--until', until);
@@ -112,9 +141,10 @@ export default function Reports(_props: ReportsProps) {
     if (!result) return;
     const content = asJson ? result.stdout : `${getCommand()}\n\n${result.stdout}\n\n${result.stderr}`;
     const ext = asJson ? 'json' : 'txt';
+    const agentLabel = agent === ALL_AGENTS ? 'all-agents' : agent;
     const dialogResult = await window.electronAPI.app.chooseSavePath({
-      defaultPath: `ccusage-${agent}-${period}-${Date.now()}.${ext}`,
-      filters: [{ name: ext.toUpperCase(), extensions: [ext] }],
+      defaultPath: `ccusage-${agentLabel}-${period}-${Date.now()}.${ext}`,
+      filters: [{ name: ext.toUpperCase(), extensions: [ext] }]
     });
     if (!dialogResult.canceled && dialogResult.filePath) {
       const saved = await window.electronAPI.app.saveFile(dialogResult.filePath, content);
@@ -139,40 +169,44 @@ export default function Reports(_props: ReportsProps) {
             <div className="card-title">Report Options</div>
           </div>
 
-          <div className="form-row">
+          <div className="form-row report-options-grid">
             <div className="form-group">
               <label className="form-label">Agent</label>
-              <select className="form-select" value={agent} onChange={(e) => setAgent(e.target.value)}>
-                {AVAILABLE_AGENTS.map((a) => (
-                  <option key={a} value={a}>{a}</option>
-                ))}
-              </select>
+              <SelectDropdown
+                options={detectedAgents}
+                value={agent}
+                onChange={setAgent}
+              />
             </div>
             <div className="form-group">
               <label className="form-label">Period</label>
-              <select
-                className="form-select"
+              <SelectDropdown
+                options={['', ...REPORT_PERIODS.map((p) => p.value)]}
                 value={period || ''}
-                onChange={(e) => setPeriod(e.target.value as ReportOptions['period'])}
-              >
-                <option value="">(None)</option>
-                {REPORT_PERIODS.map((p) => (
-                  <option key={p.value} value={p.value}>{p.label}</option>
-                ))}
-              </select>
+                onChange={(v) => setPeriod(v as ReportOptions['period'])}
+                placeholder="(None)"
+              />
             </div>
             <div className="form-group">
-              <label className="form-label">Since (YYYY-MM-DD)</label>
-              <input type="date" className="form-input" value={since} onChange={(e) => setSince(e.target.value)} />
+              <label className="form-label">Since</label>
+              <DatePicker
+                value={since}
+                onChange={setSince}
+                placeholder="YYYY-MM-DD"
+              />
             </div>
             <div className="form-group">
-              <label className="form-label">Until (YYYY-MM-DD)</label>
-              <input type="date" className="form-input" value={until} onChange={(e) => setUntil(e.target.value)} />
+              <label className="form-label">Until</label>
+              <DatePicker
+                value={until}
+                onChange={setUntil}
+                placeholder="YYYY-MM-DD"
+              />
             </div>
           </div>
 
-          <div className="form-row">
-            <div className="form-group">
+          <div className="report-options-second-row">
+            <div className="form-group" style={{ flex: '0 0 60%' }}>
               <label className="form-label">Project Filter</label>
               <input
                 type="text"
@@ -182,9 +216,9 @@ export default function Reports(_props: ReportsProps) {
                 onChange={(e) => setProject(e.target.value)}
               />
             </div>
-            <div className="form-group" style={{ display: 'flex', alignItems: 'flex-end' }}>
-              <div className="setting-row" style={{ borderBottom: 'none', padding: 0, width: '100%' }}>
-                <div className="setting-info">
+            <div className="form-group json-toggle-group" style={{ flex: '0 0 40%' }}>
+              <div className="json-toggle-row">
+                <div className="json-toggle-info">
                   <h4>Output as JSON</h4>
                   <p>Machine-readable JSON format for programmatic use</p>
                 </div>
@@ -239,7 +273,7 @@ export default function Reports(_props: ReportsProps) {
             <div className="tabs">
               {asJson && result.success && (
                 <button className={`tab-item ${activeTab === 'charts' ? 'active' : ''}`} onClick={() => setActiveTab('charts')}>
-                  📊 Charts
+                  Charts
                 </button>
               )}
               {asJson && result.success && (
@@ -283,24 +317,18 @@ export default function Reports(_props: ReportsProps) {
                 )}
 
                 <div className="chart-view-tabs">
-                  {(['heatmap', 'bar', 'line'] as const).map((v) => (
+                  {(['bar', 'line'] as const).map((v) => (
                     <button
                       key={v}
                       className={`chart-view-tab ${chartView === v ? 'active' : ''}`}
                       onClick={() => setChartView(v)}
                     >
-                      {v === 'heatmap' && '🔥 Heat Map'}
-                      {v === 'bar' && '📊 Stacked Bar'}
-                      {v === 'line' && '📈 Trend'}
+                      {v === 'bar' && 'Stacked Bar'}
+                      {v === 'line' && 'Trend'}
                     </button>
                   ))}
                 </div>
 
-                {chartView === 'heatmap' && (
-                  <div style={{ marginTop: '16px' }}>
-                    <HeatMapChart entries={parsed!.allEntries} height={380} />
-                  </div>
-                )}
                 {chartView === 'bar' && (
                   <div style={{ marginTop: '16px' }}>
                     <BarChart entries={parsed!.allEntries} height={360} />

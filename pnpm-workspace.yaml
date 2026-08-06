@@ -76,5 +76,10 @@ allowBuilds:
   electron-builder: true
   app-builder-bin: true
   dmg-license: true
+  phantomjs-prebuilt: false
 
 shellEmulator: true
+
+catalog:
+  electron-icon-maker: ^0.0.5
+  sharp: ^0.35.3
