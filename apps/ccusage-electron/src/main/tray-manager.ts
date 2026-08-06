@@ -1,4 +1,4 @@
-import { Tray, Menu, app, nativeImage } from 'electron';
+import { Tray, Menu, app, nativeImage, BrowserWindow } from 'electron';
 import path from 'path';
 import { APP_NAME } from '../shared/constants';
 
@@ -99,7 +99,6 @@ export class TrayManager {
   private sendToRenderer(channel: string, ...args: unknown[]): void {
     this.onShowMainWindow();
     setTimeout(() => {
-      const { BrowserWindow } = require('electron');
       const win = BrowserWindow.getFocusedWindow();
       if (win && !win.isDestroyed()) {
         win.webContents.send(channel, ...args);

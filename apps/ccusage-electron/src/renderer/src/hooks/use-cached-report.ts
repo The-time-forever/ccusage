@@ -110,7 +110,6 @@ export function useCachedReport(
       setLastUpdated(null);
       setLabel('');
     }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [key]);
 
   return {

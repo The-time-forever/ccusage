@@ -1,5 +1,5 @@
 import { app, BrowserWindow } from 'electron';
-import { autoUpdater, UpdateInfo } from 'electron-updater';
+import { autoUpdater, UpdateInfo, ProgressInfo } from 'electron-updater';
 import { UpdateStatus } from '../shared/types';
 
 export class AutoUpdaterManager {
@@ -48,7 +48,7 @@ export class AutoUpdaterManager {
       });
     });
 
-    autoUpdater.on('download-progress', (progress) => {
+    autoUpdater.on('download-progress', (progress: ProgressInfo) => {
       this.updateStatus({
         downloading: true,
         downloadProgress: progress.percent
@@ -63,7 +63,7 @@ export class AutoUpdaterManager {
       });
     });
 
-    autoUpdater.on('error', (err) => {
+    autoUpdater.on('error', (err: Error) => {
       this.updateStatus({
         checking: false,
         downloading: false,

@@ -1,4 +1,4 @@
-import { app, BrowserWindow } from 'electron';
+import { app, BrowserWindow, shell } from 'electron';
 import { CliBridge } from './cli-bridge';
 import { ConfigManager } from './config-manager';
 import { WindowManager } from './window-manager';
@@ -6,7 +6,6 @@ import { MenuManager } from './menu-manager';
 import { TrayManager } from './tray-manager';
 import { AutoUpdaterManager } from './auto-updater';
 import { registerIpcHandlers } from './ipc-handlers';
-import { APP_NAME } from '../shared/constants';
 
 // Replacement for the deprecated `app.isQuiting` runtime flag on Electron 30+.
 let isQuitting = false;
@@ -171,7 +170,6 @@ function setupContentSecurityPolicy(): void {
 
     contents.setWindowOpenHandler(({ url }) => {
       setImmediate(() => {
-        const { shell } = require('electron');
         shell.openExternal(url);
       });
       return { action: 'deny' };

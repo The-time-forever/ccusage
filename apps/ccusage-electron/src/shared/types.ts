@@ -26,7 +26,7 @@ export interface AppConfig {
 }
 
 export interface SystemInfo {
-  platform: NodeJS.Platform;
+  platform: string;
   arch: string;
   version: string;
   electronVersion: string;
