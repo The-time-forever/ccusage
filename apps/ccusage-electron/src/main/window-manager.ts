@@ -25,7 +25,9 @@ export class WindowManager {
       height: windowHeight,
       minWidth: 800,
       minHeight: 600,
-      backgroundColor: '#1a1a2e',
+      // Match the app's CSS root variable so the splash/resize background
+      // does not flash a dark color before React mounts.
+      backgroundColor: '#FAF9F5',
       title: 'ccusage',
       show: false,
       frame: false,
@@ -88,7 +90,7 @@ export class WindowManager {
   private loadFallbackContent(): void {
     if (!this.mainWindow) return;
     this.mainWindow.loadURL('data:text/html;charset=utf-8,' + encodeURIComponent(
-      `<html><body style="background:#1a1a2e;color:#fff;font-family:system-ui;display:flex;align-items:center;justify-content:center;height:100vh;margin:0;text-align:center;">
+      `<html><body style="background:#FAF9F5;color:#2D2A26;font-family:system-ui;display:flex;align-items:center;justify-content:center;height:100vh;margin:0;text-align:center;">
         <div>
           <h1>ccusage</h1>
           <p>Application loading...</p>

@@ -27,6 +27,9 @@ catalogs:
     react-dom: 19.0.0
     react-router-dom: ^6.28.0
     electron-updater: ^6.8.9
+    # Charts
+    echarts: ^5.6.0
+    echarts-for-react: ^3.0.2
     # Dev - Build toolchain
     vite: 5.4.19
     '@vitejs/plugin-react': ^4.3.4

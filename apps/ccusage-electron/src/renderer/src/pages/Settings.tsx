@@ -54,9 +54,14 @@ export default function Settings({ config, onConfigChange }: SettingsProps) {
   };
 
   const chooseBinaryPath = async () => {
+    // In the Electron renderer `process.platform` is not available
+    // (contextIsolation + sandbox). Use the platform reported by the main
+    // process via `systemInfo` when possible, falling back to a safe
+    // wildcard filter for unknown environments (e.g. browser preview).
+    const isWin = systemInfo?.platform === 'win32';
     const result = await window.electronAPI.app.choosePath({
       properties: ['openFile'],
-      filters: [{ name: 'Executable', extensions: process.platform === 'win32' ? ['exe'] : ['*'] }]
+      filters: [{ name: 'Executable', extensions: isWin ? ['exe'] : ['*'] }]
     });
     if (!result.canceled && result.filePaths[0]) {
       updateConfig({ customBinaryPath: result.filePaths[0] });

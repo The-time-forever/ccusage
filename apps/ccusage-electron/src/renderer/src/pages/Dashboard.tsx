@@ -1,58 +1,168 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { AppConfig, CliExecutionResult } from '@shared/types';
+import type { AppConfig } from '@shared/types';
 import { AVAILABLE_AGENTS } from '@shared/constants';
+import {
+  parseReportJson,
+  formatCost,
+  formatNumber,
+  aggregateEntries,
+  computeSinceDate,
+  filterEntriesBySince,
+  extractDetectedAgents,
+  type Granularity,
+  type AggregatedEntry,
+} from '@renderer/utils/chart-helpers';
+import { useCachedReport } from '@renderer/hooks/use-cached-report';
+import BarChart from '@renderer/components/charts/BarChart';
+import LineChart from '@renderer/components/charts/LineChart';
+import HeatMapChart from '@renderer/components/charts/HeatMapChart';
+import SelectDropdown from '@renderer/components/SelectDropdown';
 
 interface DashboardProps {
   config: AppConfig;
 }
 
+type ChartView = 'trend' | 'model';
+
+const GRANULARITIES: Granularity[] = ['daily', 'weekly', 'monthly'];
+
+const GRANULARITY_LABELS: Record<Granularity, string> = {
+  daily: 'Daily',
+  weekly: 'Weekly',
+  monthly: 'Monthly',
+};
+
+/** Fixed sliding window for the Heat Map: last 12 months (365 days). */
+const HEATMAP_WINDOW_DAYS = 365;
+
 export default function Dashboard({ config }: DashboardProps) {
   const navigate = useNavigate();
-  const [loading, setLoading] = useState(true);
-  const [dailyResult, setDailyResult] = useState<CliExecutionResult | null>(null);
   const [cliVersion, setCliVersion] = useState('unknown');
   const [quickAgent, setQuickAgent] = useState(config.defaultAgent || 'codex');
+  const [granularity, setGranularity] = useState<Granularity>('daily');
+  const [chartView, setChartView] = useState<ChartView>('trend');
+
+  // Sliding window for Trend/Bar charts: compute the --since date from the
+  // selected granularity.
+  // Daily: 30 days, Weekly: 182 days (26 weeks), Monthly: 365 days (12 months).
+  const sinceDate = useMemo(() => computeSinceDate(granularity), [granularity]);
+
+  // Fetch daily data from the CLI scoped to the granularity window.
+  const reportOptions = useMemo(
+    () => ({ agent: quickAgent, period: 'daily' as const, json: true, since: sinceDate }),
+    [quickAgent, sinceDate]
+  );
+
+  const { result: dailyResult, loading, lastUpdatedLabel, refresh } = useCachedReport(reportOptions);
+
+  // --- Heat Map: independent data fetch (fixed 12-month window) ---
+  const heatmapSinceDate = useMemo(() => {
+    const dt = new Date();
+    dt.setDate(dt.getDate() - HEATMAP_WINDOW_DAYS);
+    const y = dt.getFullYear();
+    const m = String(dt.getMonth() + 1).padStart(2, '0');
+    const d = String(dt.getDate()).padStart(2, '0');
+    return `${y}-${m}-${d}`;
+  }, []);
+
+  const heatmapReportOptions = useMemo(
+    () => ({ period: 'daily' as const, json: true, since: heatmapSinceDate }),
+    [heatmapSinceDate]
+  );
+
+  const { result: heatmapResult, loading: heatmapLoading, lastUpdatedLabel: heatmapLastUpdatedLabel, refresh: refreshHeatmap } = useCachedReport(heatmapReportOptions, false);
+
+  const heatmapParsed = useMemo(() => {
+    if (!heatmapResult?.success || !heatmapResult.stdout) return null;
+    return parseReportJson(heatmapResult.stdout);
+  }, [heatmapResult]);
+
+  const heatmapEntries = useMemo(() => {
+    if (!heatmapParsed) return [];
+    return filterEntriesBySince(heatmapParsed.allEntries, heatmapSinceDate);
+  }, [heatmapParsed, heatmapSinceDate]);
+
+  // Dynamically discovered agent list from the all-agent Heat Map data.
+  // Falls back to the hardcoded list when Heat Map data has not been loaded yet.
+  const detectedAgents = useMemo(() => {
+    if (!heatmapParsed || heatmapEntries.length === 0) return AVAILABLE_AGENTS as readonly string[];
+    const agents = extractDetectedAgents(heatmapParsed.allEntries);
+    return agents.length > 0 ? agents : AVAILABLE_AGENTS as readonly string[];
+  }, [heatmapParsed, heatmapEntries]);
+
+  // Ensure quickAgent stays valid when the dynamic list changes
+  useEffect(() => {
+    if (detectedAgents.length > 0 && !detectedAgents.includes(quickAgent)) {
+      setQuickAgent(detectedAgents[0]);
+    }
+  }, [detectedAgents, quickAgent]);
+
+  // --- Trend / Bar chart data (granularity-scoped) ---
+  const parsed = useMemo(() => {
+    if (!dailyResult?.success || !dailyResult.stdout) return null;
+    return parseReportJson(dailyResult.stdout);
+  }, [dailyResult]);
+
+  // Apply a client-side safety-net filter in case the CLI returns entries
+  // outside the window (some adapters may ignore --since).
+  const filteredEntries = useMemo(() => {
+    if (!parsed) return [];
+    return filterEntriesBySince(parsed.allEntries, sinceDate);
+  }, [parsed, sinceDate]);
+
+  // Aggregate filtered entries into the selected granularity (for Trend/Bar).
+  const aggregated: AggregatedEntry[] = useMemo(() => {
+    if (filteredEntries.length === 0) return [];
+    return aggregateEntries(filteredEntries, granularity);
+  }, [filteredEntries, granularity]);
 
   useEffect(() => {
-    const loadDashboard = async () => {
-      setLoading(true);
-      try {
-        const [version, daily] = await Promise.all([
-          window.electronAPI.cli.getVersion().catch(() => 'unknown'),
-          window.electronAPI.cli.generateReport({
-            agent: quickAgent,
-            period: 'daily',
-            json: true
-          }).catch(() => null)
-        ]);
-        setCliVersion(version);
-        setDailyResult(daily);
-      } finally {
-        setLoading(false);
-      }
-    };
-
-    loadDashboard();
+    let cancelled = false;
+    window.electronAPI.cli.getVersion().catch(() => 'unknown').then((v) => {
+      if (!cancelled) setCliVersion(v);
+    });
+    return () => { cancelled = true; };
   }, [quickAgent]);
 
-  const parseStats = (result: CliExecutionResult | null) => {
-    if (!result?.success || !result.stdout) {
-      return { totalCost: '0.00', totalTokens: '0', sessions: '0', duration: '0ms' };
+  // Compute windowed totals from the filtered entries so stats stay consistent
+  // with the charts (which also use the filtered/aggregated data).
+  const windowTotals = useMemo(() => {
+    let totalTokens = 0;
+    let totalCost = 0;
+    for (const e of filteredEntries) {
+      totalTokens += e.totalTokens ?? 0;
+      totalCost += (e.totalCost ?? 0) || (e.costUSD ?? 0);
     }
-    try {
-      const json = JSON.parse(result.stdout);
-      const totalCost = json.totals?.cost ?? json.summary?.total_cost ?? '0.00';
-      const totalTokens = json.totals?.tokens ?? json.summary?.total_tokens ?? '0';
-      const sessions = json.sessions?.length ?? json.summary?.session_count ?? '0';
-      const duration = `${result.durationMs}ms`;
-      return { totalCost, totalTokens, sessions, duration };
-    } catch {
-      return { totalCost: '—', totalTokens: '—', sessions: '—', duration: `${result.durationMs}ms` };
-    }
-  };
+    return { totalTokens, totalCost };
+  }, [filteredEntries]);
 
-  const stats = parseStats(dailyResult);
+  const hasData = aggregated.length > 0;
+
+  // Window label for stats display, e.g. "Last 30 days"
+  const windowLabel = useMemo(() => {
+    switch (granularity) {
+      case 'daily': return 'Last 30 days';
+      case 'weekly': return 'Last 26 weeks';
+      case 'monthly': return 'Last 12 months';
+    }
+  }, [granularity]);
+
+  // Convert AggregatedEntry[] back to a shape the chart components accept.
+  // The chart components only read `date`, `totalTokens`, `totalCost`,
+  // `modelBreakdowns`, and `modelsUsed`, all of which AggregatedEntry carries.
+  const chartEntries = aggregated as unknown as import('@shared/report-types').DayEntry[];
+
+  // End date of the sliding window is today. Together with `sinceDate`,
+  // this defines the full date range that charts should render — including
+  // days with zero usage — so the x-axis stays uniformly spaced.
+  const toDate = useMemo(() => {
+    const d = new Date();
+    const y = d.getFullYear();
+    const m = String(d.getMonth() + 1).padStart(2, '0');
+    const day = String(d.getDate()).padStart(2, '0');
+    return `${y}-${m}-${day}`;
+  }, []);
 
   return (
     <>
@@ -61,57 +171,73 @@ export default function Dashboard({ config }: DashboardProps) {
         <p>Overview of your AI coding agent usage and costs</p>
       </div>
       <div className="content-body">
+        {/* Stats row */}
         <div className="stats-grid">
           <div className="stat-card">
-            <div className="stat-label">Today's Cost</div>
-            <div className="stat-value">${stats.totalCost}</div>
-            <div className="stat-change positive">Last 24 hours</div>
+            <div className="stat-label">Total Cost</div>
+            <div className="stat-value">{formatCost(windowTotals.totalCost)}</div>
+            <div className="stat-change">{windowLabel}</div>
           </div>
           <div className="stat-card">
             <div className="stat-label">Total Tokens</div>
-            <div className="stat-value">{stats.totalTokens.toLocaleString()}</div>
-            <div className="stat-change">Processed today</div>
+            <div className="stat-value">{formatNumber(windowTotals.totalTokens)}</div>
+            <div className="stat-change">{windowLabel}</div>
           </div>
           <div className="stat-card">
-            <div className="stat-label">Sessions</div>
-            <div className="stat-value">{stats.sessions}</div>
-            <div className="stat-change">Active today</div>
+            <div className="stat-label">Data Points</div>
+            <div className="stat-value">{aggregated.length}</div>
+            <div className="stat-change">{GRANULARITY_LABELS[granularity]}</div>
           </div>
           <div className="stat-card">
             <div className="stat-label">CLI Version</div>
             <div className="stat-value" style={{ fontSize: '18px' }}>{cliVersion}</div>
-            <div className="stat-change">Binary: {config.defaultAgent || 'codex'}</div>
+            <div className="stat-change">Agent: {quickAgent}</div>
           </div>
         </div>
 
+        {/* Granularity + refresh controls */}
         <div className="card">
           <div className="card-header">
-            <div className="card-title">Quick Report</div>
-            <div style={{ display: 'flex', gap: '8px' }}>
-              <select
-                className="form-input"
-                style={{ width: 'auto', padding: '6px 12px' }}
-                value={quickAgent}
-                onChange={(e) => setQuickAgent(e.target.value)}
+            <div className="card-title">Usage Overview</div>
+            <div style={{ display: 'flex', gap: '8px', alignItems: 'center' }}>
+              {lastUpdatedLabel && (
+                <span className="cache-timestamp">Updated {lastUpdatedLabel}</span>
+              )}
+              <button
+                className="btn btn-outline btn-sm"
+                onClick={refresh}
+                disabled={loading}
+                title="Refresh data"
               >
-                {AVAILABLE_AGENTS.map((a) => (
-                  <option key={a} value={a}>{a}</option>
-                ))}
-              </select>
-              <button className="btn btn-primary btn-sm" onClick={() => navigate('/reports')}>
-                View Full Reports
+                {loading ? (
+                  <span className="spinner" style={{ width: '14px', height: '14px', borderWidth: '2px' }} />
+                ) : (
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" style={{ width: '14px', height: '14px' }}>
+                    <path d="M21 12a9 9 0 1 1-3-6.7" />
+                    <path d="M21 3v6h-6" />
+                  </svg>
+                )}
+                Refresh
               </button>
+              <SelectDropdown
+                options={detectedAgents}
+                value={quickAgent}
+                onChange={setQuickAgent}
+              />
             </div>
           </div>
 
-          <div className="agent-chips">
-            {['daily', 'weekly', 'monthly'].map((period) => (
+          {/* Global granularity segmented control */}
+          <div className="granularity-tabs" role="tablist">
+            {GRANULARITIES.map((g) => (
               <button
-                key={period}
-                className="btn btn-outline btn-sm"
-                onClick={() => navigate(`/reports?period=${period}`)}
+                key={g}
+                role="tab"
+                aria-selected={granularity === g}
+                className={`granularity-tab ${granularity === g ? 'active' : ''}`}
+                onClick={() => setGranularity(g)}
               >
-                {period.charAt(0).toUpperCase() + period.slice(1)} Report
+                {GRANULARITY_LABELS[g]}
               </button>
             ))}
           </div>
@@ -120,22 +246,12 @@ export default function Dashboard({ config }: DashboardProps) {
             <div style={{ display: 'flex', justifyContent: 'center', padding: '40px' }}>
               <div className="spinner" />
             </div>
-          ) : dailyResult?.success ? (
-            <div>
-              <div style={{ marginBottom: '12px', display: 'flex', gap: '8px', alignItems: 'center' }}>
-                <span className="badge badge-success">Success</span>
-                <span className="badge badge-info">Duration: {dailyResult.durationMs}ms</span>
-              </div>
-              <pre className="terminal-output" style={{ maxHeight: '300px' }}>
-                {dailyResult.stdout.slice(0, 5000)}
-                {dailyResult.stdout.length > 5000 && `\n... (${dailyResult.stdout.length - 5000} more chars, go to Reports for full output)`}
-              </pre>
-            </div>
-          ) : (
+          ) : !hasData ? (
             <div className="empty-state">
               <div className="empty-state-icon">
-                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5">
-                  <path d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z" />
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.2" strokeLinecap="round" strokeLinejoin="round">
+                  <path d="M3 3v18h18" />
+                  <path d="M7 14l3-4 3 3 5-7" />
                 </svg>
               </div>
               <h3>No data found</h3>
@@ -144,9 +260,122 @@ export default function Dashboard({ config }: DashboardProps) {
                 Check Settings to configure the binary path.
               </p>
             </div>
+          ) : (
+            <div>
+              {/* View switcher for the main chart area */}
+              <div className="chart-view-tabs">
+                <button
+                  className={`chart-view-tab ${chartView === 'trend' ? 'active' : ''}`}
+                  onClick={() => setChartView('trend')}
+                >
+                  Trend
+                </button>
+                <button
+                  className={`chart-view-tab ${chartView === 'model' ? 'active' : ''}`}
+                  onClick={() => setChartView('model')}
+                >
+                  By Model
+                </button>
+              </div>
+
+              {/* Main chart — expands to full width */}
+              <div className="chart-main">
+                {chartView === 'trend' && (
+                  <LineChart
+                    entries={chartEntries}
+                    height={360}
+                    fromDate={sinceDate}
+                    toDate={toDate}
+                    granularity={granularity}
+                  />
+                )}
+                {chartView === 'model' && (
+                  <BarChart
+                    entries={chartEntries}
+                    height={360}
+                    title={`${GRANULARITY_LABELS[granularity]} Token Usage by Model`}
+                    fromDate={sinceDate}
+                    toDate={toDate}
+                    granularity={granularity}
+                  />
+                )}
+              </div>
+            </div>
           )}
         </div>
 
+        {/* Token Density Heat Map — independent card, fixed 12-month window */}
+        <div className="card">
+          <div className="card-header">
+            <div className="card-title">Token Density Heat Map</div>
+            <div style={{ display: 'flex', gap: '8px', alignItems: 'center' }}>
+              {heatmapLastUpdatedLabel && (
+                <span className="cache-timestamp">Updated {heatmapLastUpdatedLabel}</span>
+              )}
+              <button
+                className="btn btn-outline btn-sm"
+                onClick={refreshHeatmap}
+                disabled={heatmapLoading}
+                title="Refresh heat map data"
+              >
+                {heatmapLoading ? (
+                  <span className="spinner" style={{ width: '14px', height: '14px', borderWidth: '2px' }} />
+                ) : (
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" style={{ width: '14px', height: '14px' }}>
+                    <path d="M21 12a9 9 0 1 1-3-6.7" />
+                    <path d="M21 3v6h-6" />
+                  </svg>
+                )}
+                Refresh
+              </button>
+              <div style={{ textAlign: 'right', marginLeft: '8px' }}>
+                <span style={{ fontSize: 12, color: 'var(--text-muted)' }}>Last 12 months</span>
+                <br />
+                <span style={{ fontSize: 11, color: 'var(--text-muted)', opacity: 0.7 }}>All agents</span>
+              </div>
+            </div>
+          </div>
+          {heatmapLoading ? (
+            <div style={{ display: 'flex', justifyContent: 'center', padding: '40px' }}>
+              <div className="spinner" />
+            </div>
+          ) : !heatmapResult ? (
+            <div className="empty-state">
+              <div className="empty-state-icon">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.2" strokeLinecap="round" strokeLinejoin="round">
+                  <rect x="3" y="3" width="7" height="7" rx="1" />
+                  <rect x="14" y="3" width="7" height="7" rx="1" />
+                  <rect x="3" y="14" width="7" height="7" rx="1" />
+                  <rect x="14" y="14" width="7" height="7" rx="1" />
+                </svg>
+              </div>
+              <h3>Load heat map data</h3>
+              <p>Click Refresh to fetch the last 12 months of usage data across all agents.</p>
+              <button
+                className="btn btn-outline btn-sm"
+                style={{ marginTop: '12px' }}
+                onClick={refreshHeatmap}
+              >
+                Load Data
+              </button>
+            </div>
+          ) : heatmapEntries.length === 0 ? (
+            <div className="empty-state">
+              <div className="empty-state-icon">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.2" strokeLinecap="round" strokeLinejoin="round">
+                  <path d="M3 3v18h18" />
+                  <path d="M7 14l3-4 3 3 5-7" />
+                </svg>
+              </div>
+              <h3>No heat map data</h3>
+              <p>No usage data found in the last 12 months across all agents.</p>
+            </div>
+          ) : (
+            <HeatMapChart entries={heatmapEntries} height={280} />
+          )}
+        </div>
+
+        {/* Quick actions */}
         <div className="card">
           <div className="card-header">
             <div className="card-title">Quick Actions</div>
@@ -163,7 +392,7 @@ export default function Dashboard({ config }: DashboardProps) {
             </button>
             <button
               className="btn btn-secondary"
-              onClick={() => window.electronAPI.app.openExternal('https://github.com/ccusage/ccusage#readme')}
+              onClick={() => window.electronAPI.app.openExternal('https://ccusage.com/guide/')}
             >
               Documentation
             </button>

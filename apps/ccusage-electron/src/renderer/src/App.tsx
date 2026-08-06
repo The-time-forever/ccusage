@@ -15,6 +15,13 @@ export default function App() {
   const [isInitialized, setIsInitialized] = useState(false);
 
   useEffect(() => {
+    const offInit = window.electronAPI.on('app:initialized', (args: unknown) => {
+      const initData = args as { config?: AppConfig } | undefined;
+      if (initData?.config) {
+        setConfig(initData.config);
+      }
+    });
+
     const loadConfig = async () => {
       try {
         const savedConfig = await window.electronAPI.app.getConfig();
@@ -27,14 +34,6 @@ export default function App() {
     };
 
     loadConfig();
-
-    const handleInitialize = (initData: { config: AppConfig }) => {
-      if (initData?.config) {
-        setConfig(initData.config);
-      }
-    };
-
-    const offInit = window.electronAPI.on('app:initialized', handleInitialize);
 
     return () => {
       offInit?.();

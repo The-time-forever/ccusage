@@ -131,19 +131,29 @@ function setupPostReady(): void {
 
 function setupContentSecurityPolicy(): void {
   app.on('web-contents-created', (_event, contents) => {
-    contents.session.webRequest.onHeadersReceived((details, callback) => {
-      const csp = [
-        "default-src 'self'",
-        "script-src 'self'",
-        "style-src 'self' 'unsafe-inline'",
-        "img-src 'self' data: https: blob:",
-        "font-src 'self' data:",
-        "connect-src 'self' http://localhost:5173 ws://localhost:5173",
-        "frame-src 'none'",
-        "object-src 'none'",
-        "base-uri 'self'"
-      ].join('; ');
+    // The renderer is loaded from file:// in production and from
+    // http://localhost:5173 in dev. Keep both origins and the dev HMR
+    // websocket whitelisted. Clipboard-read/write are needed for the
+    // "Copy command" button and similar copy-to-clipboard actions.
+    const isDev = process.env.NODE_ENV === 'development' || !app.isPackaged;
+    const connectSrc = isDev
+      ? "'self' http://localhost:5173 ws://localhost:5173"
+      : "'self'";
 
+    const csp = [
+      "default-src 'self'",
+      "script-src 'self'",
+      "style-src 'self' 'unsafe-inline'",
+      "img-src 'self' data: https: blob:",
+      "font-src 'self' data:",
+      `connect-src ${connectSrc}`,
+      "frame-src 'none'",
+      "object-src 'none'",
+      "base-uri 'self'",
+      "allow 'clipboard-read; clipboard-write'"
+    ].join('; ');
+
+    contents.session.webRequest.onHeadersReceived((details, callback) => {
       callback({
         responseHeaders: {
           ...details.responseHeaders,
