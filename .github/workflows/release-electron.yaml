@@ -1,0 +1,62 @@
+name: release-electron
+
+# Separate release pipeline for the Electron desktop app (apps/ccusage-electron).
+# Triggered by its own tag namespace (ccusage-electron-v*), distinct from the
+# CLI's tagpr-managed vX.Y.Z tags in release.yaml, so the two never publish
+# into (and overwrite) the same GitHub Release. The Electron app's version in
+# apps/ccusage-electron/package.json is bumped by hand and is not touched by
+# .tagpr's versionFile list.
+on:
+  push:
+    tags:
+      - 'ccusage-electron-v*'
+
+permissions:
+  contents: write
+
+jobs:
+  build-and-release:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+
+      # Builds rust/target/release/ccusage.exe and stages it at
+      # packages/ccusage-win32-x64/bin/ccusage.exe, which is exactly where
+      # cli-bridge.ts's packaged-mode path resolution expects it.
+      - uses: ./.github/actions/build-windows-native-package
+        with:
+          arch: x64
+          binary: rust/target/release/ccusage.exe
+
+      - uses: pnpm/action-setup@0ebf47130e4866e96fce0953f49152a61190b271 # v6.0.9
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: lts/*
+
+      - run: pnpm install --frozen-lockfile
+
+      # No --publish here: electron-builder's default GitHub publish tags
+      # releases as v{package.json version}, which would collide with this
+      # workflow's own ccusage-electron-v* tag namespace. Package locally,
+      # then upload to the tag-triggered release ourselves below.
+      - name: Build Electron app
+        shell: bash
+        working-directory: apps/ccusage-electron
+        run: |
+          pnpm build
+          pnpm exec electron-builder --win
+
+      - name: Publish GitHub Release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          gh release create "$TAG" \
+            apps/ccusage-electron/release/*.exe \
+            apps/ccusage-electron/release/latest.yml \
+            --title "ccusage Desktop $TAG" \
+            --notes "Automated build from $TAG."
