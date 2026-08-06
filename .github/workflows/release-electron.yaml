@@ -47,7 +47,7 @@ jobs:
         working-directory: apps/ccusage-electron
         run: |
           pnpm build
-          pnpm exec electron-builder --win
+          pnpm exec electron-builder --win --publish never
 
       - name: Publish GitHub Release
         shell: bash
