@@ -90,15 +90,13 @@
           "target": "nsis",
           "arch": [
             "x64"
-          ],
-          "artifactName": "${productName}-${version}-${arch}-installer.${ext}"
+          ]
         },
         {
           "target": "portable",
           "arch": [
             "x64"
-          ],
-          "artifactName": "${productName}-${version}-${arch}-portable.${ext}"
+          ]
         }
       ],
       "icon": "build/icon.ico"
@@ -108,7 +106,11 @@
       "allowToChangeInstallationDirectory": true,
       "createDesktopShortcut": true,
       "createStartMenuShortcut": true,
-      "shortcutName": "ccusage"
+      "shortcutName": "ccusage",
+      "artifactName": "${productName}-${version}-${arch}-installer.${ext}"
+    },
+    "portable": {
+      "artifactName": "${productName}-${version}-${arch}-portable.${ext}"
     },
     "mac": {
       "target": [
