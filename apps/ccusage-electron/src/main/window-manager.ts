@@ -1,5 +1,6 @@
 import { BrowserWindow, app, screen } from 'electron';
 import path from 'path';
+import fs from 'fs';
 import { AppConfig } from '../shared/types';
 
 export class WindowManager {
@@ -20,6 +21,8 @@ export class WindowManager {
     const windowWidth = Math.min(1200, width);
     const windowHeight = Math.min(800, height);
 
+    const iconPath = this.getWindowIconPath();
+
     this.mainWindow = new BrowserWindow({
       width: windowWidth,
       height: windowHeight,
@@ -33,6 +36,7 @@ export class WindowManager {
       frame: false,
       autoHideMenuBar: true,
       titleBarStyle: process.platform === 'darwin' ? 'hiddenInset' : 'hidden',
+      icon: iconPath,
       webPreferences: {
         preload: path.join(__dirname, '../preload/preload.js'),
         contextIsolation: true,
@@ -52,6 +56,20 @@ export class WindowManager {
     });
 
     return this.mainWindow;
+  }
+
+  private getWindowIconPath(): string | undefined {
+    const iconName = process.platform === 'win32' ? 'icon.ico'
+      : process.platform === 'darwin' ? 'icon.icns'
+      : 'icon.png';
+
+    const basePath = this.isDev
+      ? path.join(process.cwd(), 'build')
+      : path.join(process.resourcesPath, 'build');
+
+    const iconPath = path.join(basePath, iconName);
+
+    return fs.existsSync(iconPath) ? iconPath : undefined;
   }
 
   private setupWindowEvents(config: AppConfig): void {
