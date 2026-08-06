@@ -29,3 +29,13 @@ pnpm-debug.log*
 .env.development.local
 .env.test.local
 .env.production.local
+
+# Generated icon intermediates (final icons live in build/icon.*)
+build/icon.iconset/
+build/icons/
+
+# TypeScript compiled output for config files
+vite.config.d.ts
+vite.config.d.ts.map
+vite.config.js
+vite.config.js.map

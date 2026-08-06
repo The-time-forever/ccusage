@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Routes, Route } from 'react-router-dom';
+import { Routes, Route, useNavigate } from 'react-router-dom';
 import TitleBar from './components/TitleBar';
 import Sidebar from './components/Sidebar';
 import Dashboard from './pages/Dashboard';
@@ -13,12 +13,19 @@ import { DEFAULT_CONFIG } from '@shared/constants';
 export default function App() {
   const [config, setConfig] = useState<AppConfig>(DEFAULT_CONFIG);
   const [isInitialized, setIsInitialized] = useState(false);
+  const navigate = useNavigate();
 
   useEffect(() => {
     const offInit = window.electronAPI.on('app:initialized', (args: unknown) => {
       const initData = args as { config?: AppConfig } | undefined;
       if (initData?.config) {
         setConfig(initData.config);
+      }
+    });
+
+    const offNavigate = window.electronAPI.on('navigate', (path: unknown) => {
+      if (typeof path === 'string') {
+        navigate(path);
       }
     });
 
@@ -37,8 +44,9 @@ export default function App() {
 
     return () => {
       offInit?.();
+      offNavigate?.();
     };
-  }, []);
+  }, [navigate]);
 
   useEffect(() => {
     if (config.theme) {

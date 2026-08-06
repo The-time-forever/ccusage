@@ -187,8 +187,8 @@ export class MenuManager {
   }
 
   private sendToRenderer(channel: string, ...args: unknown[]): void {
-    const win = BrowserWindow.getFocusedWindow();
-    if (win && !win.isDestroyed()) {
+    const win = BrowserWindow.getAllWindows().find(w => !w.isDestroyed());
+    if (win) {
       win.webContents.send(channel, ...args);
     }
   }

@@ -43,6 +43,7 @@ export interface UpdateStatus {
   available: boolean;
   latestVersion?: string;
   currentVersion: string;
+  cliVersion?: string;
   error?: string;
   downloaded: boolean;
 }

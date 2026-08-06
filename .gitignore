@@ -38,13 +38,10 @@ report.[0-9]_.[0-9]_.[0-9]_.[0-9]_.json
 # Finder (MacOS) folder config
 .DS_Store
 
-.eslintcache
-
 # nix
 .direnv
 !.envrc
 .pre-commit-config.yaml
-.npmrc
 
 # generated local agent skills
 .claude/skills

@@ -14,7 +14,7 @@
     "dev": "concurrently \"pnpm:dev:main\" \"pnpm:dev:renderer\" \"pnpm:dev:electron\"",
     "dev:main": "tsc -p tsconfig.main.json --watch",
     "dev:renderer": "vite",
-    "dev:electron": "wait-on dist/main/main.js && electron .",
+    "dev:electron": "wait-on dist/main/main.js && wait-on http://localhost:5173 && electron .",
     "build": "pnpm build:main && pnpm build:renderer",
     "build:main": "tsc -p tsconfig.main.json",
     "build:renderer": "vite build",
@@ -71,6 +71,17 @@
         "filter": [
           "**/ccusage-*/**/*"
         ]
+      },
+      {
+        "from": "build",
+        "to": "build",
+        "filter": [
+          "icon.ico",
+          "icon.icns",
+          "icon.png",
+          "tray-Template.png",
+          "tray-Template@2x.png"
+        ]
       }
     ],
     "win": {
@@ -79,17 +90,18 @@
           "target": "nsis",
           "arch": [
             "x64"
-          ]
+          ],
+          "artifactName": "${productName}-${version}-${arch}-installer.${ext}"
         },
         {
           "target": "portable",
           "arch": [
             "x64"
-          ]
+          ],
+          "artifactName": "${productName}-${version}-${arch}-portable.${ext}"
         }
       ],
-      "icon": "build/icon.ico",
-      "artifactName": "${productName}-${version}-${arch}.${ext}"
+      "icon": "build/icon.ico"
     },
     "nsis": {
       "oneClick": false,

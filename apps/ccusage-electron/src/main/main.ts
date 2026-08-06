@@ -65,7 +65,7 @@ function createServices(): void {
   configManager = new ConfigManager();
   windowManager = new WindowManager(() => isQuitting);
   menuManager = new MenuManager();
-  autoUpdater = new AutoUpdaterManager();
+  autoUpdater = new AutoUpdaterManager(cliBridge);
 
   trayManager = new TrayManager(
     () => windowManager.showMainWindow(),
@@ -78,10 +78,14 @@ function createServices(): void {
 
 function createWindow(): void {
   const config = configManager.getConfig();
+  if (config.customBinaryPath) {
+    cliBridge.setCustomBinaryPath(config.customBinaryPath);
+  }
   const mainWindow = windowManager.createMainWindow(config);
 
   menuManager.buildMenu();
-  trayManager.createTray();
+  const tray = trayManager.createTray();
+  windowManager.setTrayAvailable(tray !== null);
   registerIpcHandlers(cliBridge, configManager, windowManager, autoUpdater);
 
   mainWindow.on('maximize', () => {

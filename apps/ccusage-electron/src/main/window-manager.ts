@@ -7,11 +7,16 @@ export class WindowManager {
   private mainWindow: BrowserWindow | null = null;
   private isAlwaysOnTop = false;
   private isDev: boolean;
+  private trayAvailable = false;
   private readonly getIsQuitting: () => boolean;
 
   constructor(getIsQuitting: () => boolean) {
     this.isDev = process.env.NODE_ENV === 'development' || !app.isPackaged;
     this.getIsQuitting = getIsQuitting;
+  }
+
+  public setTrayAvailable(available: boolean): void {
+    this.trayAvailable = available;
   }
 
   public createMainWindow(config: AppConfig): BrowserWindow {
@@ -76,7 +81,7 @@ export class WindowManager {
     if (!this.mainWindow) return;
 
     this.mainWindow.on('close', (e) => {
-      if (config.closeToTray && !this.getIsQuitting()) {
+      if (config.closeToTray && this.trayAvailable && !this.getIsQuitting()) {
         e.preventDefault();
         this.mainWindow?.hide();
       }

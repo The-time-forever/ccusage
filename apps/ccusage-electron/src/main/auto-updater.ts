@@ -1,13 +1,16 @@
 import { app, BrowserWindow } from 'electron';
 import { autoUpdater, UpdateInfo, ProgressInfo } from 'electron-updater';
 import { UpdateStatus } from '../shared/types';
+import { CliBridge } from './cli-bridge';
 
 export class AutoUpdaterManager {
   private currentStatus: UpdateStatus;
   private isDev: boolean;
+  private cliBridge: CliBridge;
 
-  constructor() {
+  constructor(cliBridge: CliBridge) {
     this.isDev = process.env.NODE_ENV === 'development' || !app.isPackaged;
+    this.cliBridge = cliBridge;
     this.currentStatus = {
       checking: false,
       downloading: false,
@@ -86,23 +89,39 @@ export class AutoUpdaterManager {
     }
   }
 
+  private async fetchCliVersion(): Promise<string | undefined> {
+    try {
+      const version = await this.cliBridge.getVersion();
+      return version || undefined;
+    } catch {
+      return undefined;
+    }
+  }
+
   public async checkForUpdates(manual: boolean = false): Promise<UpdateStatus> {
+    // Always fetch CLI version, regardless of dev/prod mode
+    const cliVersion = await this.fetchCliVersion();
+
     if (this.isDev) {
       const devStatus: UpdateStatus = {
         ...this.currentStatus,
         checking: false,
         available: false,
+        cliVersion,
         error: manual ? 'Update checking disabled in development mode' : undefined
       };
       this.currentStatus = devStatus;
+      this.broadcastStatus();
       return devStatus;
     }
 
     try {
       await autoUpdater.checkForUpdates();
+      // Update status with CLI version after the check completes
+      this.updateStatus({ cliVersion });
     } catch (err) {
       const message = err instanceof Error ? err.message : 'Unknown error';
-      this.updateStatus({ checking: false, error: message });
+      this.updateStatus({ checking: false, error: message, cliVersion });
     }
     return this.currentStatus;
   }

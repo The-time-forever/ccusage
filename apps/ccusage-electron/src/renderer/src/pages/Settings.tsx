@@ -20,6 +20,7 @@ export default function Settings({ config, onConfigChange }: SettingsProps) {
   const [updateStatus, setUpdateStatus] = useState<UpdateStatus | null>(null);
   const [systemInfo, setSystemInfo] = useState<SystemInfo | null>(null);
   const [cliPath, setCliPath] = useState('');
+  const [cliVersion, setCliVersion] = useState('');
 
   // --- Agent discovery: fetch all-agent data to populate the Default Agent dropdown ---
   const agentDiscoverySince = useMemo(() => computeSinceDate('monthly'), []);
@@ -52,6 +53,7 @@ export default function Settings({ config, onConfigChange }: SettingsProps) {
     window.electronAPI.update.getStatus().then(setUpdateStatus).catch(() => {});
     window.electronAPI.app.getSystemInfo().then(setSystemInfo).catch(() => {});
     window.electronAPI.cli.getBinaryPath().then(setCliPath).catch(() => {});
+    window.electronAPI.cli.getVersion().then(setCliVersion).catch(() => {});
 
     const offUpdate = window.electronAPI.update.onStatus(setUpdateStatus);
     return () => { offUpdate?.(); };
@@ -271,9 +273,9 @@ export default function Settings({ config, onConfigChange }: SettingsProps) {
               </label>
             </div>
 
-            <div className="setting-row" style={{ borderBottom: 'none' }}>
+            <div className="setting-row">
               <div className="setting-info">
-                <h4>Current Version</h4>
+                <h4>Application Version</h4>
                 <p>
                   Installed: v{systemInfo?.appVersion || '0.0.0'}
                   {updateStatus?.latestVersion && updateStatus.latestVersion !== systemInfo?.appVersion && (
@@ -309,6 +311,15 @@ export default function Settings({ config, onConfigChange }: SettingsProps) {
                     </>
                   ) : 'Check Now'}
                 </button>
+              </div>
+            </div>
+
+            <div className="setting-row" style={{ borderBottom: 'none' }}>
+              <div className="setting-info">
+                <h4>CLI Version</h4>
+                <p>
+                  Installed: {updateStatus?.cliVersion || cliVersion || 'unknown'}
+                </p>
               </div>
             </div>
 

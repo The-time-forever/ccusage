@@ -99,8 +99,8 @@ export class TrayManager {
   private sendToRenderer(channel: string, ...args: unknown[]): void {
     this.onShowMainWindow();
     setTimeout(() => {
-      const win = BrowserWindow.getFocusedWindow();
-      if (win && !win.isDestroyed()) {
+      const win = BrowserWindow.getAllWindows().find(w => !w.isDestroyed());
+      if (win) {
         win.webContents.send(channel, ...args);
       }
     }, 100);
