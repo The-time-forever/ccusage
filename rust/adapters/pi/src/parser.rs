@@ -1,27 +1,93 @@
-use std::{fs, path::Path, sync::Arc};
+use ccusage_core::cost::PriceTable;
+use ccusage_core::{
+    cost::{EntryPricing, UsageGranularity, price_entry},
+    pricing::AgentModel,
+};
+use std::{
+    ops::ControlFlow,
+    path::{Path, PathBuf},
+    sync::Arc,
+};
 
 use jiff::tz::TimeZone as JiffTimeZone;
 use serde::Deserialize;
+use serde_json::Value;
 
 use crate::{
-    LoadedEntry, Pricing, PricingMap, Result, TokenUsageRaw, UsageEntry, UsageMessage,
-    apply_total_token_fallback, calculate_cost_for_usage, calculate_cost_from_pricing,
-    cli::CostMode, fast::LinePrefilter, format_date_tz, missing_pricing_model_for_usage,
+    LoadedEntry, TokenUsageRaw, cli::CostMode, date_at, fast::LinePrefilter, stored_cost_for_mode,
 };
-use ccusage_adapter_common::jsonl;
+use ccusage_adapter_common::{json, jsonl, units::UnitError};
+use ccusage_core::{Diagnostics, Skip, SkipKind};
 
-/// A single parsed pi session record. Only the fields ccusage consumes are
-/// declared; serde skips everything else.
+mod replay;
+
+use replay::{matching_replay_prefix, replay_billed_cost_bits, replay_usage_path};
+
 #[derive(Debug, Deserialize)]
 struct PiLine {
     #[serde(default, deserialize_with = "jsonl::non_empty_string")]
     r#type: Option<String>,
     #[serde(default, deserialize_with = "jsonl::non_empty_string")]
     timestamp: Option<String>,
+    #[serde(default, deserialize_with = "jsonl::non_empty_string")]
+    id: Option<String>,
     message: Option<PiMessage>,
 }
 
-/// The pi `message` block carried by assistant records.
+#[derive(Debug, Deserialize)]
+struct PiHeaderLine {
+    #[serde(default, deserialize_with = "jsonl::non_empty_string")]
+    r#type: Option<String>,
+    #[serde(default, deserialize_with = "jsonl::non_empty_string")]
+    id: Option<String>,
+    #[serde(default, deserialize_with = "jsonl::non_empty_string")]
+    timestamp: Option<String>,
+    #[serde(rename = "parentSession", default)]
+    parent_session: ParentSession,
+    #[serde(
+        rename = "inheritedThroughEntryId",
+        default,
+        deserialize_with = "jsonl::non_empty_string"
+    )]
+    inherited_through_entry_id: Option<String>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) enum ParentSession {
+    #[default]
+    Absent,
+    Malformed,
+    Path(PathBuf),
+}
+
+impl<'de> Deserialize<'de> for ParentSession {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let value = Value::deserialize(deserializer)?;
+        Ok(ccusage_core::non_empty_json_string(Some(&value))
+            .map_or(Self::Malformed, |path| Self::Path(PathBuf::from(path))))
+    }
+}
+
+#[derive(Debug, Deserialize)]
+struct PiEntryLink {
+    #[serde(default, deserialize_with = "jsonl::non_empty_string")]
+    r#type: Option<String>,
+    #[serde(default, deserialize_with = "jsonl::non_empty_string")]
+    id: Option<String>,
+    #[serde(
+        rename = "parentId",
+        default,
+        deserialize_with = "jsonl::non_empty_string"
+    )]
+    parent_id: Option<String>,
+    #[serde(
+        rename = "customType",
+        default,
+        deserialize_with = "jsonl::non_empty_string"
+    )]
+    custom_type: Option<String>,
+}
+
 #[derive(Debug, Deserialize)]
 struct PiMessage {
     #[serde(default, deserialize_with = "jsonl::non_empty_string")]
@@ -31,7 +97,6 @@ struct PiMessage {
     usage: Option<PiUsage>,
 }
 
-/// Token counts and optional display cost carried by a pi assistant message.
 #[derive(Debug, Default, Deserialize)]
 struct PiUsage {
     #[serde(default, deserialize_with = "jsonl::lenient_u64")]
@@ -52,143 +117,245 @@ struct PiUsage {
         deserialize_with = "jsonl::lenient_u64"
     )]
     total_tokens: u64,
-    // A non-object `cost` previously left display cost absent without dropping
-    // the record, so deserialize it leniently instead of failing the line.
     #[serde(default, deserialize_with = "jsonl::lenient_object")]
     cost: Option<PiCost>,
 }
 
-/// Optional display cost block carried by a pi assistant message.
 #[derive(Debug, Default, Deserialize)]
 struct PiCost {
     #[serde(default, deserialize_with = "jsonl::lenient_f64")]
     total: Option<f64>,
 }
 
-pub fn read_session_file(
-    path: &Path,
-    tz: Option<&JiffTimeZone>,
-    mode: CostMode,
-    pricing: Option<&PricingMap>,
-) -> Result<Vec<LoadedEntry>> {
-    read_session_file_with_context(path, tz, mode, pricing, PiStoreContext::Default)
+#[derive(Debug, Clone)]
+pub(crate) struct PiSessionHeader {
+    pub(crate) session_id: Option<String>,
+    pub(crate) parent_session: ParentSession,
+    pub(crate) timestamp: Option<crate::TimestampMs>,
+    inherited_through_entry_id: Option<String>,
 }
 
-pub(super) fn read_session_file_for_store(
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct PiUsageSignature {
+    timestamp: crate::TimestampMs,
+    model: Option<String>,
+    input_tokens: u64,
+    output_tokens: u64,
+    cache_creation_input_tokens: u64,
+    cache_read_input_tokens: u64,
+    effective_total_tokens: u64,
+    billed_cost_bits: Option<u64>,
+}
+
+impl PiUsageSignature {
+    fn matches_ignoring_billed_cost(&self, other: &Self) -> bool {
+        let Self {
+            timestamp,
+            model,
+            input_tokens,
+            output_tokens,
+            cache_creation_input_tokens,
+            cache_read_input_tokens,
+            effective_total_tokens,
+            billed_cost_bits: _,
+        } = self;
+        *timestamp == other.timestamp
+            && *model == other.model
+            && *input_tokens == other.input_tokens
+            && *output_tokens == other.output_tokens
+            && *cache_creation_input_tokens == other.cache_creation_input_tokens
+            && *cache_read_input_tokens == other.cache_read_input_tokens
+            && *effective_total_tokens == other.effective_total_tokens
+    }
+}
+
+struct PiUsageRecord {
+    signature: PiUsageSignature,
+    entry_id: Option<String>,
+    line_index: usize,
+}
+
+enum PiReplayUsagePath {
+    Linear,
+    Active(Vec<usize>),
+    Invalid,
+}
+
+pub(crate) struct PiLoadedEntry {
+    pub(crate) entry: LoadedEntry,
+    source_timestamp: String,
+}
+
+impl std::ops::Deref for PiLoadedEntry {
+    type Target = LoadedEntry;
+
+    fn deref(&self) -> &Self::Target {
+        &self.entry
+    }
+}
+
+pub(crate) struct PiSessionData {
+    pub(crate) header: Option<PiSessionHeader>,
+    usage: Vec<PiUsageRecord>,
+    inherited_usage: usize,
+    replay_usage_path: PiReplayUsagePath,
+    pub(crate) entries: Vec<PiLoadedEntry>,
+}
+
+impl PiSessionData {
+    pub(crate) fn matching_replay_prefix(
+        &self,
+        child: &Self,
+        fork_timestamp: crate::TimestampMs,
+    ) -> Option<usize> {
+        if matches!(&child.replay_usage_path, PiReplayUsagePath::Invalid) {
+            return None;
+        }
+
+        let child_usage = || child.usage.iter().map(|usage| &usage.signature);
+        let linear_prefix = || {
+            matching_replay_prefix(
+                child_usage(),
+                child.inherited_usage,
+                self.usage.iter().map(|usage| &usage.signature),
+                fork_timestamp,
+            )
+        };
+        match &self.replay_usage_path {
+            PiReplayUsagePath::Linear => Some(linear_prefix()),
+            // NOTE(2026-12-03, omp 19.4.1, #2629): omp forks copy the whole parent file in order, abandoned branches included, while pi forks copy only the active branch. Both matches require every record up to the fork timestamp in order, so the longer one is the copied prefix.
+            PiReplayUsagePath::Active(indices) => Some(
+                matching_replay_prefix(
+                    child_usage(),
+                    child.inherited_usage,
+                    indices.iter().map(|&index| &self.usage[index].signature),
+                    fork_timestamp,
+                )
+                .max(linear_prefix()),
+            ),
+            PiReplayUsagePath::Invalid => None,
+        }
+    }
+}
+
+pub(crate) fn read_session_file_data_for_store_with_diagnostics(
     path: &Path,
     store_root: &Path,
-    tz: Option<&JiffTimeZone>,
+    tz: &JiffTimeZone,
     mode: CostMode,
-    pricing: Option<&PricingMap>,
+    pricing: PriceTable<'_>,
     store_name: &str,
-) -> Result<Vec<LoadedEntry>> {
-    read_session_file_with_context(
+    diagnostics: &Diagnostics,
+) -> std::result::Result<PiSessionData, UnitError> {
+    read_session_file_data_with_context(
         path,
         tz,
         mode,
         pricing,
-        PiStoreContext::Named {
+        PiStoreContext {
             root: store_root,
             name: store_name,
         },
+        diagnostics,
     )
 }
 
-#[derive(Clone, Copy)]
-enum PiStoreContext<'a> {
-    Default,
-    Named { root: &'a Path, name: &'a str },
-}
-
-impl<'a> PiStoreContext<'a> {
-    fn store_name(self) -> &'a str {
-        match self {
-            Self::Default => "pi",
-            Self::Named { name, .. } => name,
-        }
-    }
-
-    fn project(self, path: &Path) -> String {
-        match self {
-            Self::Default => extract_project(path),
-            Self::Named { root, .. } => extract_project_for_store(path, root),
-        }
-    }
-
-    fn cost(
-        self,
-        raw_model: Option<&str>,
-        display_model: Option<&str>,
-        usage: TokenUsageRaw,
-        display_cost: Option<f64>,
-        mode: CostMode,
-        pricing: Option<&PricingMap>,
-    ) -> f64 {
-        match self {
-            Self::Default => {
-                calculate_cost_for_usage(display_model, usage, display_cost, mode, pricing)
-            }
-            Self::Named { .. } => {
-                calculate_store_cost(raw_model, display_model, usage, display_cost, mode, pricing)
-            }
-        }
-    }
-
-    fn missing_pricing_model(
-        self,
-        raw_model: Option<&str>,
-        display_model: Option<&str>,
-        usage: TokenUsageRaw,
-        display_cost: Option<f64>,
-        mode: CostMode,
-        pricing: Option<&PricingMap>,
-    ) -> Option<String> {
-        match self {
-            Self::Default => {
-                missing_pricing_model_for_usage(display_model, usage, display_cost, mode, pricing)
-            }
-            Self::Named { .. } => missing_store_pricing_model(
-                raw_model,
-                display_model,
-                usage,
-                display_cost,
-                mode,
-                pricing,
-            ),
-        }
-    }
-}
-
-fn read_session_file_with_context(
+pub(crate) fn read_session_header(
     path: &Path,
-    tz: Option<&JiffTimeZone>,
+    diagnostics: &Diagnostics,
+) -> std::result::Result<PiSessionData, UnitError> {
+    // NOTE(2026-12-03, #2629): omp writes a fixed-width title line before the session header. Reading only the first line would miss the header.
+    let header = jsonl::read(
+        path,
+        Some(diagnostics),
+        jsonl::ReadPolicy::PLAIN,
+        |line, _, _| match parse_session_header(line.bytes()) {
+            Some(header) => ControlFlow::Break(Some(header)),
+            None if is_title_line(line.bytes()) => ControlFlow::Continue(()),
+            None => ControlFlow::Break(None),
+        },
+    )?;
+    Ok(PiSessionData {
+        header: header.flatten(),
+        usage: Vec::new(),
+        inherited_usage: 0,
+        replay_usage_path: PiReplayUsagePath::Linear,
+        entries: Vec::new(),
+    })
+}
+
+#[derive(Clone, Copy)]
+struct PiStoreContext<'a> {
+    root: &'a Path,
+    name: &'a str,
+}
+
+fn read_session_file_data_with_context(
+    path: &Path,
+    tz: &JiffTimeZone,
     mode: CostMode,
-    pricing: Option<&PricingMap>,
+    pricing: PriceTable<'_>,
     context: PiStoreContext<'_>,
-) -> Result<Vec<LoadedEntry>> {
-    let content = fs::read(path)?;
-    let project = context.project(path);
+    diagnostics: &Diagnostics,
+) -> std::result::Result<PiSessionData, UnitError> {
+    let project = extract_project_for_store(path, context.root);
     let session_id = extract_session_id(path);
-    // Usable pi lines carry token counts under a `usage` key nested in a
-    // `message` object, so require both substrings before JSON parsing.
+    let mut header = None;
+    let mut leading = true;
+    let mut links = Vec::new();
+    let mut inherited_marker_end = None;
+    let mut tan_boundary_line = None;
     let prefilter = LinePrefilter::all(&[br#""usage""#, br#""message""#]);
     let mut entries = Vec::new();
+    let mut usage_records = Vec::new();
 
-    for record in jsonl::records::<PiLine>(&content, Some(&prefilter)) {
-        if !is_pi_message_usage(&record) {
-            continue;
+    jsonl::read_file(path, diagnostics, |line, diagnostics| {
+        // NOTE(2026-12-03, #2629): omp writes a fixed-width title line before the session header, so the header is not line 0. Skip leading title lines to find it, and keep the title slot out of the entry links.
+        if leading {
+            match parse_session_header(line.bytes()) {
+                Some(parsed) => {
+                    header = Some(parsed);
+                    leading = false;
+                }
+                None if is_title_line(line.bytes()) => {}
+                None => leading = false,
+            }
         }
-        let Some(timestamp_text) = record.timestamp.clone() else {
-            continue;
+        if let Ok(link) = line.decode::<PiEntryLink>()
+            && !matches!(link.r#type.as_deref(), Some("session" | "title"))
+        {
+            if link.r#type.as_deref() == Some("custom")
+                && link.custom_type.as_deref() == Some(TAN_FORK_BOUNDARY)
+            {
+                tan_boundary_line = Some(line.index);
+            }
+            if inherited_marker_end.is_none()
+                && let Some(id) = link.id.as_deref()
+                && header
+                    .as_ref()
+                    .and_then(|header| header.inherited_through_entry_id.as_deref())
+                    == Some(id)
+            {
+                inherited_marker_end = Some(line.index + 1);
+            }
+            links.push(link);
+        }
+        if !line.selected(Some(&prefilter)) {
+            return;
+        }
+        let Some(record) = line.record::<PiLine>(path, diagnostics, Some(is_pi_usage_envelope))
+        else {
+            return;
         };
-        let Some(timestamp) = crate::parse_ts_timestamp(&timestamp_text) else {
-            continue;
-        };
+        let number = line.number();
+        if !is_pi_message_usage(&record) {
+            return;
+        }
         let Some(message) = record.message.as_ref() else {
-            continue;
+            return;
         };
         let Some(usage_value) = message.usage.as_ref() else {
-            continue;
+            return;
         };
         let input = usage_value.input;
         let output = usage_value.output;
@@ -203,62 +370,146 @@ fn read_session_file_with_context(
             speed: None,
             cache_creation: None,
         };
-        let (usage, extra_total_tokens) = apply_total_token_fallback(usage, 0, total);
-        if crate::total_usage_tokens(usage) + extra_total_tokens == 0 {
-            continue;
-        }
-        let raw_model = message.model.clone();
-        let model = raw_model
-            .as_ref()
-            .map(|model| format!("[{}] {model}", context.store_name()));
-        let display_cost = usage_value.cost.as_ref().and_then(|cost| cost.total);
-        let cost = context.cost(
-            raw_model.as_deref(),
-            model.as_deref(),
-            usage,
-            display_cost,
-            mode,
-            pricing,
-        );
-        let missing_pricing_model = context.missing_pricing_model(
-            raw_model.as_deref(),
-            model.as_deref(),
-            usage,
-            display_cost,
-            mode,
-            pricing,
-        );
-        let data = UsageEntry {
-            session_id: Some(session_id.clone()),
-            timestamp: timestamp_text,
-            version: None,
-            message: UsageMessage {
-                usage,
-                model: model.clone(),
-                id: None,
-            },
-            cost_usd: display_cost,
-            request_id: None,
-            is_api_error_message: None,
-            is_sidechain: None,
+        let additional = ccusage_core::AdditionalTokens::from_total(usage, 0, total);
+        let Some(counted_tokens) =
+            ccusage_core::checked_total_usage_tokens(usage, additional.report_remainder)
+        else {
+            diagnostics.record(Skip::record(
+                path,
+                number,
+                SkipKind::InvalidData,
+                "Pi token counts exceed the u64 range",
+            ));
+            return;
         };
-        entries.push(LoadedEntry {
-            date: format_date_tz(timestamp, tz),
-            timestamp,
-            project: Arc::from(project.as_str()),
-            session_id: Arc::from(session_id.as_str()),
-            project_path: Arc::from(project.as_str()),
-            cost,
-            extra_total_tokens,
-            credits: None,
-            message_count: None,
-            model,
-            data,
-            usage_limit_reset_time: None,
-            missing_pricing_model,
+        if counted_tokens == 0 {
+            return;
+        }
+        let Some((timestamp_text, timestamp)) = record.timestamp.as_ref().and_then(|text| {
+            crate::parse_ts_timestamp(text).map(|timestamp| (text.clone(), timestamp))
+        }) else {
+            diagnostics.record(Skip::record(
+                path,
+                number,
+                SkipKind::InvalidTimestamp,
+                "pi assistant usage has no valid timestamp",
+            ));
+            return;
+        };
+        let raw_model = message.model.clone();
+        let display_cost = usage_value.cost.as_ref().and_then(|cost| cost.total);
+        let identity = raw_model
+            .as_deref()
+            .map(|model| AgentModel::new(context.name, model));
+        let override_candidate = identity
+            .as_ref()
+            .and_then(|model| model.overriding_candidate(pricing.as_map()));
+        let candidates: Vec<_> = override_candidate
+            .into_iter()
+            .chain(identity.iter().flat_map(AgentModel::candidates))
+            .collect();
+        let source_cost = source_cost_for_mode(display_cost, mode, override_candidate.is_some());
+        let priced = price_entry(
+            EntryPricing {
+                granularity: UsageGranularity::Request,
+                usage,
+                reasoning_tokens: 0,
+                reported_model: identity.as_ref().map(AgentModel::display),
+                candidates: &candidates,
+                stored_cost: source_cost,
+                timestamp: Some(timestamp),
+            },
+            pricing,
+        );
+        let cost = priced.cost;
+        let estimated_pricing = priced.estimated;
+        let extra_total_tokens = additional.report_remainder;
+        usage_records.push(PiUsageRecord {
+            signature: PiUsageSignature {
+                timestamp,
+                model: raw_model.clone(),
+                input_tokens: usage.input_tokens,
+                output_tokens: additional.replay_counts(usage.output_tokens).0,
+                cache_creation_input_tokens: usage.cache_creation_input_tokens,
+                cache_read_input_tokens: usage.cache_read_input_tokens,
+                effective_total_tokens: crate::total_usage_tokens(usage)
+                    .saturating_add(extra_total_tokens),
+                billed_cost_bits: replay_billed_cost_bits(mode, cost),
+            },
+            entry_id: record.id.clone(),
+            line_index: line.index,
         });
-    }
-    Ok(entries)
+        let missing_pricing_model = priced
+            .missing_pricing
+            .then(|| {
+                raw_model
+                    .as_deref()
+                    .map(|model| crate::model_aliases::resolve_model_name(model).into_owned())
+            })
+            .flatten();
+        let stored_cost = stored_cost_for_mode(source_cost, mode);
+        let model = identity.map(AgentModel::into_display);
+        entries.push(PiLoadedEntry {
+            source_timestamp: timestamp_text,
+            entry: LoadedEntry {
+                date: date_at(timestamp, tz),
+                timestamp,
+                project: Arc::from(project.as_str()),
+                session_id: Arc::from(session_id.as_str()),
+                project_path: Arc::from(project.as_str()),
+                cost,
+                extra_total_tokens,
+                credits: None,
+                message_count: None,
+                model,
+                usage,
+                message_id: None,
+                version: None,
+                recorded_cost: display_cost,
+                usage_limit_reset_time: None,
+                missing_pricing_model,
+                estimated_pricing,
+                stored_cost,
+            },
+        });
+    })?;
+    // NOTE(2026-12-03, omp 19.4.1, #2629): omp ignores a header marker that names no entry in the file and does not fall back to the legacy `/tan` boundary. Doing the same keeps those copies counted instead of suppressing calls the marker does not cover.
+    let inherited_end = match header
+        .as_ref()
+        .and_then(|header| header.inherited_through_entry_id.as_ref())
+    {
+        Some(_) => inherited_marker_end,
+        None => tan_boundary_line,
+    };
+    let inherited_usage = inherited_end.map_or(0, |end| {
+        usage_records.partition_point(|usage| usage.line_index < end)
+    });
+    Ok(PiSessionData {
+        header,
+        replay_usage_path: replay_usage_path(links, &usage_records),
+        usage: usage_records,
+        inherited_usage,
+        entries,
+    })
+}
+
+fn parse_session_header(line: &[u8]) -> Option<PiSessionHeader> {
+    let header = json::parse::<PiHeaderLine>(line).ok()?;
+    (header.r#type.as_deref() == Some("session")).then(|| PiSessionHeader {
+        session_id: header.id,
+        parent_session: header.parent_session,
+        inherited_through_entry_id: header.inherited_through_entry_id,
+        timestamp: header
+            .timestamp
+            .as_deref()
+            .and_then(crate::parse_ts_timestamp),
+    })
+}
+
+const TAN_FORK_BOUNDARY: &str = "tan-fork-boundary";
+
+fn is_title_line(line: &[u8]) -> bool {
+    json::parse::<PiLine>(line).is_ok_and(|parsed| parsed.r#type.as_deref() == Some("title"))
 }
 
 fn is_pi_message_usage(record: &PiLine) -> bool {
@@ -275,6 +526,21 @@ fn is_pi_message_usage(record: &PiLine) -> bool {
     message.role.as_deref() == Some("assistant") && message.usage.is_some()
 }
 
+fn is_pi_usage_envelope(value: &Value) -> bool {
+    value
+        .get("type")
+        .and_then(Value::as_str)
+        .is_none_or(|message_type| message_type == "message")
+        && value
+            .get("message")
+            .and_then(|message| message.get("role"))
+            .and_then(Value::as_str)
+            == Some("assistant")
+        && value
+            .get("message")
+            .is_some_and(|message| message.get("usage").is_some())
+}
+
 fn extract_session_id(path: &Path) -> String {
     let filename = path
         .file_stem()
@@ -286,349 +552,87 @@ fn extract_session_id(path: &Path) -> String {
         .to_string()
 }
 
-fn extract_project(path: &Path) -> String {
-    let mut previous_was_sessions = false;
-    for component in path.components() {
-        let segment = component.as_os_str().to_string_lossy();
-        if previous_was_sessions {
-            return segment.into_owned();
-        }
-        previous_was_sessions = segment == "sessions";
-    }
-    "unknown".to_string()
-}
-
 fn extract_project_for_store(path: &Path, store_root: &Path) -> String {
-    if let Ok(relative) = path.strip_prefix(store_root)
-        && let Some(project) = relative.components().next()
-    {
-        return project.as_os_str().to_string_lossy().into_owned();
-    }
-    extract_project(path)
+    path.parent()
+        .and_then(|parent| parent.strip_prefix(store_root).ok())
+        .and_then(|relative| relative.components().next())
+        .map_or_else(
+            || "unknown".to_string(),
+            |project| project.as_os_str().to_string_lossy().into_owned(),
+        )
 }
 
-pub(super) fn entry_id(entry: &LoadedEntry) -> String {
-    entry_id_for_store("pi", entry)
-}
-
-fn calculate_store_cost(
-    raw_model: Option<&str>,
-    display_model: Option<&str>,
-    usage: TokenUsageRaw,
+fn source_cost_for_mode(
     display_cost: Option<f64>,
     mode: CostMode,
-    pricing: Option<&PricingMap>,
-) -> f64 {
+    has_override: bool,
+) -> Option<f64> {
     match mode {
-        CostMode::Display => display_cost.unwrap_or(0.0),
-        CostMode::Auto => display_cost.unwrap_or_else(|| {
-            calculate_store_cost_from_tokens(raw_model, display_model, usage, pricing)
-        }),
-        CostMode::Calculate => {
-            calculate_store_cost_from_tokens(raw_model, display_model, usage, pricing)
-        }
+        CostMode::Auto if has_override => None,
+        CostMode::Auto => display_cost.filter(|cost| cost.is_finite() && *cost >= 0.0),
+        CostMode::Calculate | CostMode::Display => display_cost,
     }
 }
 
-fn calculate_store_cost_from_tokens(
-    raw_model: Option<&str>,
-    display_model: Option<&str>,
-    usage: TokenUsageRaw,
-    pricing: Option<&PricingMap>,
-) -> f64 {
-    let Some(pricing) = store_pricing(raw_model, display_model, pricing) else {
-        return 0.0;
-    };
-    calculate_cost_from_pricing(usage, pricing)
+#[derive(Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub(crate) struct PiEntryId {
+    project: Arc<str>,
+    session_id: Arc<str>,
+    timestamp: String,
+    model: Option<String>,
+    tokens: [u64; 5],
+    cost_bits: u64,
 }
 
-fn missing_store_pricing_model(
-    raw_model: Option<&str>,
-    display_model: Option<&str>,
-    usage: TokenUsageRaw,
-    display_cost: Option<f64>,
-    mode: CostMode,
-    pricing: Option<&PricingMap>,
-) -> Option<String> {
-    if mode == CostMode::Display || (mode == CostMode::Auto && display_cost.is_some()) {
-        return None;
+pub(crate) fn entry_id(entry: &PiLoadedEntry) -> PiEntryId {
+    let usage = entry.usage;
+    let (output_tokens, remainder) = ccusage_core::AdditionalTokens {
+        reasoning: 0,
+        report_remainder: entry.extra_total_tokens,
     }
-    if crate::total_usage_tokens(usage) == 0 {
-        return None;
+    .replay_counts(usage.output_tokens);
+    PiEntryId {
+        project: Arc::clone(&entry.project),
+        session_id: Arc::clone(&entry.session_id),
+        timestamp: entry.source_timestamp.clone(),
+        model: entry.model.clone(),
+        tokens: [
+            usage.input_tokens,
+            output_tokens,
+            usage.cache_creation_input_tokens,
+            usage.cache_read_input_tokens,
+            remainder,
+        ],
+        cost_bits: entry.cost.to_bits(),
     }
-    let raw_model = raw_model?;
-    store_pricing(Some(raw_model), display_model, pricing)
-        .is_none()
-        .then(|| crate::model_aliases::resolve_model_name(raw_model).into_owned())
-}
-
-fn store_pricing(
-    raw_model: Option<&str>,
-    display_model: Option<&str>,
-    pricing: Option<&PricingMap>,
-) -> Option<Pricing> {
-    let pricing = pricing?;
-    display_model
-        .and_then(|model| pricing.find_exact(model))
-        .or_else(|| raw_model.and_then(|model| pricing.find(model)))
-}
-
-pub(super) fn entry_id_for_store(store_name: &str, entry: &LoadedEntry) -> String {
-    [
-        store_name,
-        entry.project.as_ref(),
-        entry.session_id.as_ref(),
-        entry.data.timestamp.as_str(),
-        entry.model.as_deref().unwrap_or_default(),
-        &entry.data.message.usage.input_tokens.to_string(),
-        &entry.data.message.usage.output_tokens.to_string(),
-        &entry
-            .data
-            .message
-            .usage
-            .cache_creation_input_tokens
-            .to_string(),
-        &entry.data.message.usage.cache_read_input_tokens.to_string(),
-        &entry.extra_total_tokens.to_string(),
-        &entry.cost.to_string(),
-    ]
-    .join(":")
 }
 
 #[cfg(test)]
-mod tests {
+mod tests;
+
+#[cfg(test)]
+mod pricing_identity_tests {
     use super::*;
-    use ccusage_test_support::fs_fixture;
 
     #[test]
-    fn falls_back_to_total_tokens_when_pi_parts_are_missing() {
-        let fixture = fs_fixture!({
-            "sessions/project-a/agent_session-a.jsonl": r#"{"type":"message","timestamp":"2026-01-02T00:00:00.000Z","message":{"role":"assistant","model":"gpt-5","usage":{"totalTokens":333}}}"#,
+    fn adapter_pricing_identity() {
+        let fixture = ccusage_test_support::fs_fixture!({
+            "sessions/p/s.jsonl": r#"{"type":"message","timestamp":"2026-11-17T10:00:00Z","message":{"role":"assistant","model":"gpt-5.2","usage":{"input":1000,"output":0}}}"#
         });
-        let file = fixture.path("sessions/project-a/agent_session-a.jsonl");
-
-        let entries = read_session_file(&file, None, CostMode::Display, None).unwrap();
-
-        assert_eq!(entries.len(), 1);
-        assert_eq!(entries[0].data.message.usage.output_tokens, 333);
-        assert_eq!(entries[0].extra_total_tokens, 0);
-    }
-
-    #[test]
-    fn sets_missing_pricing_model_when_model_not_in_pricing() {
-        let fixture = fs_fixture!({
-            "sessions/project-a/agent_session-a.jsonl": r#"{"type":"message","timestamp":"2026-01-02T00:00:00.000Z","message":{"role":"assistant","model":"unknown-model-xyz","usage":{"input":100,"output":200}}}"#,
-        });
-        let file = fixture.path("sessions/project-a/agent_session-a.jsonl");
-
-        // Use Calculate mode with an empty PricingMap so model won't be found
-        let pricing = PricingMap::default();
-        let entries = read_session_file(&file, None, CostMode::Calculate, Some(&pricing)).unwrap();
-
-        assert_eq!(entries.len(), 1);
-        assert_eq!(
-            entries[0].missing_pricing_model.as_deref(),
-            Some("[pi] unknown-model-xyz")
-        );
-    }
-
-    #[test]
-    fn named_store_name_does_not_price_unknown_models() {
-        let fixture = fs_fixture!({
-            "sessions/project-a/agent_session-a.jsonl": r#"{"type":"message","timestamp":"2026-01-02T00:00:00.000Z","message":{"role":"assistant","model":"totally-unknown-model","usage":{"input":1000000,"output":1000000}}}"#,
-        });
-        let file = fixture.path("sessions/project-a/agent_session-a.jsonl");
-        let mut pricing = PricingMap::default();
-        pricing.load_json(
-            r#"{
-                "o3": {
-                    "input_cost_per_token": 0.000002,
-                    "output_cost_per_token": 0.000008
-                }
-            }"#,
-        );
-
-        let entries = read_session_file_for_store(
-            &file,
+        ccusage_test_support::install_pricing_snapshots();
+        let pricing = ccusage_core::PricingMap::load_embedded();
+        let rows = read_session_file_data_for_store_with_diagnostics(
+            &fixture.path("sessions/p/s.jsonl"),
             &fixture.path("sessions"),
-            None,
+            &JiffTimeZone::UTC,
             CostMode::Calculate,
-            Some(&pricing),
-            "o3",
-        )
-        .unwrap();
-
-        assert_eq!(entries.len(), 1);
-        assert_eq!(entries[0].cost, 0.0);
-        assert_eq!(
-            entries[0].missing_pricing_model.as_deref(),
-            Some("totally-unknown-model")
-        );
-    }
-
-    #[test]
-    fn named_store_name_does_not_outmatch_real_model_pricing() {
-        let fixture = fs_fixture!({
-            "sessions/project-a/agent_session-a.jsonl": r#"{"type":"message","timestamp":"2026-01-02T00:00:00.000Z","message":{"role":"assistant","model":"o3","usage":{"input":1000,"output":2000}}}"#,
-        });
-        let file = fixture.path("sessions/project-a/agent_session-a.jsonl");
-        let mut pricing = PricingMap::default();
-        pricing.load_json(
-            r#"{
-                "o3": {
-                    "input_cost_per_token": 0.000002,
-                    "output_cost_per_token": 0.000008
-                },
-                "deepseek-chat": {
-                    "input_cost_per_token": 0.001,
-                    "output_cost_per_token": 0.001
-                }
-            }"#,
-        );
-
-        let entries = read_session_file_for_store(
-            &file,
-            &fixture.path("sessions"),
-            None,
-            CostMode::Calculate,
-            Some(&pricing),
-            "deepseek-chat",
-        )
-        .unwrap();
-
-        assert_eq!(entries.len(), 1);
-        assert_eq!(entries[0].cost, 0.018000000000000002);
-        assert_eq!(entries[0].missing_pricing_model, None);
-    }
-
-    #[test]
-    fn named_store_prefixed_pricing_override_wins_before_unprefixed_lookup() {
-        let fixture = fs_fixture!({
-            "sessions/project-a/agent_session-a.jsonl": r#"{"type":"message","timestamp":"2026-01-02T00:00:00.000Z","message":{"role":"assistant","model":"gpt-5.4","usage":{"input":1000,"output":2000}}}"#,
-        });
-        let file = fixture.path("sessions/project-a/agent_session-a.jsonl");
-        let mut pricing = PricingMap::default();
-        pricing.load_json(
-            r#"{
-                "gpt-5.4": {
-                    "input_cost_per_token": 0.001,
-                    "output_cost_per_token": 0.001
-                },
-                "[omp] gpt-5.4": {
-                    "input_cost_per_token": 0.000002,
-                    "output_cost_per_token": 0.000008
-                }
-            }"#,
-        );
-
-        let entries = read_session_file_for_store(
-            &file,
-            &fixture.path("sessions"),
-            None,
-            CostMode::Calculate,
-            Some(&pricing),
-            "omp",
-        )
-        .unwrap();
-
-        assert_eq!(entries.len(), 1);
-        assert_eq!(entries[0].cost, 0.018000000000000002);
-        assert_eq!(entries[0].missing_pricing_model, None);
-    }
-
-    #[test]
-    fn no_missing_pricing_model_in_display_mode() {
-        let fixture = fs_fixture!({
-            "sessions/project-a/agent_session-a.jsonl": r#"{"type":"message","timestamp":"2026-01-02T00:00:00.000Z","message":{"role":"assistant","model":"unknown-model-xyz","usage":{"input":100,"output":200}}}"#,
-        });
-        let file = fixture.path("sessions/project-a/agent_session-a.jsonl");
-
-        let pricing = PricingMap::default();
-        let entries = read_session_file(&file, None, CostMode::Display, Some(&pricing)).unwrap();
-
-        assert_eq!(entries.len(), 1);
-        assert_eq!(entries[0].missing_pricing_model, None);
-    }
-
-    #[test]
-    fn no_missing_pricing_model_when_auto_mode_has_display_cost() {
-        let fixture = fs_fixture!({
-            "sessions/project-a/agent_session-a.jsonl": r#"{"type":"message","timestamp":"2026-01-02T00:00:00.000Z","message":{"role":"assistant","model":"unknown-model-xyz","usage":{"input":100,"output":200,"cost":{"total":0.05}}}}"#,
-        });
-        let file = fixture.path("sessions/project-a/agent_session-a.jsonl");
-
-        let pricing = PricingMap::default();
-        let entries = read_session_file(&file, None, CostMode::Auto, Some(&pricing)).unwrap();
-
-        assert_eq!(entries.len(), 1);
-        // In Auto mode with a display cost present, no missing pricing warning
-        assert_eq!(entries[0].missing_pricing_model, None);
-    }
-
-    #[test]
-    fn keeps_record_when_cost_is_not_an_object() {
-        // A non-object `cost` must not fail the whole line; the usage tokens
-        // should still be counted with display cost treated as missing.
-        let fixture = fs_fixture!({
-            "sessions/project-a/agent_session-a.jsonl": r#"{"type":"message","timestamp":"2026-01-02T00:00:00.000Z","message":{"role":"assistant","model":"gpt-5","usage":{"input":100,"output":200,"cost":0}}}"#,
-        });
-        let file = fixture.path("sessions/project-a/agent_session-a.jsonl");
-
-        let entries = read_session_file(&file, None, CostMode::Display, None).unwrap();
-
-        assert_eq!(entries.len(), 1);
-        assert_eq!(entries[0].data.message.usage.input_tokens, 100);
-        assert_eq!(entries[0].data.message.usage.output_tokens, 200);
-    }
-
-    #[test]
-    fn prefixes_named_store_models_with_store_name() {
-        let fixture = fs_fixture!({
-            "sessions/project-a/agent_session-a.jsonl": r#"{"type":"message","timestamp":"2026-01-02T00:00:00.000Z","message":{"role":"assistant","model":"gpt-5","usage":{"input":100,"output":200}}}"#,
-        });
-        let file = fixture.path("sessions/project-a/agent_session-a.jsonl");
-
-        let entries = read_session_file_for_store(
-            &file,
-            &fixture.path("sessions"),
-            None,
-            CostMode::Display,
-            None,
-            "omp",
-        )
-        .unwrap();
-
-        assert_eq!(entries.len(), 1);
-        assert_eq!(entries[0].model.as_deref(), Some("[omp] gpt-5"));
-        assert_eq!(
-            entries[0].data.message.model.as_deref(),
-            Some("[omp] gpt-5")
-        );
-    }
-
-    #[test]
-    fn includes_named_store_in_dedupe_identity() {
-        let fixture = fs_fixture!({
-            "sessions/project-a/agent_session-a.jsonl": r#"{"type":"message","timestamp":"2026-01-02T00:00:00.000Z","message":{"role":"assistant","model":"gpt-5","usage":{"input":100,"output":200}}}"#,
-        });
-        let file = fixture.path("sessions/project-a/agent_session-a.jsonl");
-
-        let pi = read_session_file(&file, None, CostMode::Display, None)
-            .unwrap()
-            .pop()
-            .unwrap();
-        let omp = read_session_file_for_store(
-            &file,
-            &fixture.path("sessions"),
-            None,
-            CostMode::Display,
-            None,
-            "omp",
+            PriceTable::Calculate(&pricing),
+            "pi",
+            &Diagnostics::new("pi"),
         )
         .unwrap()
-        .pop()
-        .unwrap();
-
-        assert_ne!(entry_id(&pi), entry_id_for_store("omp", &omp));
+        .entries;
+        assert_eq!(rows[0].model.as_deref(), Some("[pi] gpt-5.2"));
+        assert!((rows[0].cost - 0.00175).abs() < 1e-12);
     }
 }

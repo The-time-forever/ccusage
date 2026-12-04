@@ -1,39 +1,12 @@
 # ccusage-core
 
-The runtime every adapter and the binary share: pricing, cost calculation,
-report shaping, table output, and the date and progress helpers. Configuration
-lives in `ccusage-config` and the billing-block report in the binary, because
-neither has a consumer outside it.
+Shared runtime for the binary and adapters. Keep binary-only code in its own
+crate and pricing snapshot data in `ccusage-pricing-snapshots`.
 
-## Owns
-
-- `pricing.rs` — the `PricingMap`, the embedded models.dev and LiteLLM snapshots,
-  the built-in rate tables, and the optional runtime fetch.
-- `cost.rs` — cost calculation and missing-pricing detection.
-- `summary.rs`, `agent_report.rs`, `output.rs` — row aggregation, period labels,
-  JSON shaping, and table rendering.
-- `date_utils.rs`, `fast.rs`, `home.rs`, `path_utils.rs`, `utils.rs` — timestamp
-  parsing, byte-level line scanning, and small shared helpers.
-- `progress.rs` — the load progress indicator.
-- `types.rs`, `CliError`, and the `Result` alias every crate returns.
-
-`build.rs` compacts the pinned LiteLLM snapshot into the binary. It reads
-`CCUSAGE_PRICING_JSON_PATH`, which every Nix build and the dev shell set; the
-`fetch-litellm-pricing` feature adds the HTTPS download that plain
-`cargo build` needs on platforms Nix cannot target.
-
-## Depends on
-
-- `ccusage-cli`
-- `ccusage-terminal`
-- `jiff`
-- `memchr`
-- `rustc-hash`
-- `serde`
-- `serde_json`
-- `smallvec`
-- `ureq`
+models.dev can list one model in several catalogs. Maintain
+[`models-dev-catalog-rules.json`](../ccusage-pricing-snapshots/src/models-dev-catalog-rules.json) for the author, reseller, tier, and billing-unit
+facts missing from the live response.
 
 ## Build layer
 
-Built in the `foundation` Crane artifact layer, so a change here recompiles every adapter.
+Built in the `foundation` Crane layer. A change here recompiles every adapter.
