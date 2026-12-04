@@ -25,19 +25,6 @@
 
 ## Major Sponsors
 
-<div align="center">
-
-<a href="https://www.linkjolt.io/redirect?tc=ZRYGKVrY&aff=O8HjtyEN1hpQkXYlalZKT">
-    <picture>
-        <source media="(prefers-color-scheme: dark)" srcset="https://cdn.lineman.io/logo/lineman-dark.svg">
-        <img src="https://cdn.lineman.io/logo/lineman-light.svg" alt="Lineman.io: Teams and Enterprise cost monitoring" width="320">
-    </picture>
-</a>
-
-<p align="center"><a href="https://www.linkjolt.io/redirect?tc=ZRYGKVrY&aff=O8HjtyEN1hpQkXYlalZKT">Lineman.io — a Team & Enterprise solution for Claude Code:<br />40% lower token usage, full teams spend visibility, and unauthorized-spend alerts.</a></p>
-
-</div>
-
 <p align="center">
     <a href="https://coderabbit.link/ryoppippi">
         <picture>
@@ -47,7 +34,10 @@
     </a>
     &nbsp;&nbsp;&nbsp;&nbsp;
     <a href="https://blacksmith.sh">
-        <img src="https://cdn.jsdelivr.net/gh/ccusage/ccusage@main/docs/public/blacksmith.png" alt="Blacksmith" width="320">
+        <picture>
+            <source media="(prefers-color-scheme: dark)" srcset="https://cdn.jsdelivr.net/gh/ccusage/ccusage@main/docs/public/blacksmith-logo-dark.svg">
+            <img src="https://cdn.jsdelivr.net/gh/ccusage/ccusage@main/docs/public/blacksmith-logo.svg" alt="CI powered by Blacksmith" width="320">
+        </picture>
     </a>
 </p>
 
@@ -61,25 +51,31 @@ npx ccusage@latest
 
 ccusage reads local usage data from coding agent CLIs and turns it into daily, weekly, monthly, and session reports.
 
-| Source             | Focused command example  |
-| ------------------ | ------------------------ |
-| Claude Code        | `ccusage claude daily`   |
-| Codex              | `ccusage codex daily`    |
-| OpenCode           | `ccusage opencode daily` |
-| Amp                | `ccusage amp daily`      |
-| Droid              | `ccusage droid daily`    |
-| Codebuff           | `ccusage codebuff daily` |
-| Hermes Agent       | `ccusage hermes daily`   |
-| pi-agent           | `ccusage pi daily`       |
-| Goose              | `ccusage goose daily`    |
-| OpenClaw           | `ccusage openclaw daily` |
-| Kilo               | `ccusage kilo daily`     |
-| Kimi               | `ccusage kimi daily`     |
-| Qwen               | `ccusage qwen daily`     |
-| GitHub Copilot CLI | `ccusage copilot daily`  |
-| Gemini CLI         | `ccusage gemini daily`   |
+| Source             | Focused command example     |
+| ------------------ | --------------------------- |
+| Claude Code        | `ccusage claude daily`      |
+| Codex              | `ccusage codex daily`       |
+| OpenCode           | `ccusage opencode daily`    |
+| Amp                | `ccusage amp daily`         |
+| Droid              | `ccusage droid daily`       |
+| Codebuff           | `ccusage codebuff daily`    |
+| Cline              | `ccusage cline daily`       |
+| Hermes Agent       | `ccusage hermes daily`      |
+| pi-agent           | `ccusage pi daily`          |
+| Goose              | `ccusage goose daily`       |
+| OpenClaw           | `ccusage openclaw daily`    |
+| Kilo               | `ccusage kilo daily`        |
+| Kimi               | `ccusage kimi daily`        |
+| Qwen               | `ccusage qwen daily`        |
+| GitHub Copilot CLI | `ccusage copilot daily`     |
+| Gemini CLI         | `ccusage gemini daily`      |
+| Antigravity        | `ccusage antigravity daily` |
+| Grok Build CLI     | `ccusage grok daily`        |
+| ZCode              | `ccusage zcode daily`       |
+| DeepSeek Harness   | `ccusage dsh daily`         |
 
 Use `ccusage daily`, `ccusage weekly`, `ccusage monthly`, or `ccusage session` to include every detected source in one report.
+Use `ccusage <agent> weekly` for a focused weekly report, such as `ccusage codex weekly`.
 
 ## Installation
 
@@ -100,7 +96,7 @@ pnpm dlx ccusage
 pnpx ccusage
 
 # PR preview builds
-bunx -p https://pkg.pr.new/ccusage/ccusage@<pr-number> ccusage --offline
+bunx -p https://pkg.pr.new/ccusage@<pr-number-or-commit-sha> ccusage --offline
 ```
 
 > [bunx](https://bun.com/docs/pm/bunx) caches the downloaded package, so repeated runs are faster after the first launch.
@@ -116,6 +112,7 @@ bunx ccusage monthly  # All detected sources by month
 bunx ccusage session  # All detected sources by session
 bunx ccusage blocks   # Claude Code 5-hour billing windows
 bunx ccusage statusline  # Claude Code status line for hooks (Beta)
+bunx ccusage codex statusline  # Preview Codex usage; --mcp serves its native statusline
 
 # Source-focused reports and options
 bunx ccusage claude daily --mode display
@@ -124,6 +121,7 @@ bunx ccusage opencode weekly
 bunx ccusage amp session
 bunx ccusage droid daily
 bunx ccusage codebuff daily
+bunx ccusage cline daily
 bunx ccusage hermes daily
 bunx ccusage goose daily
 bunx ccusage openclaw daily
@@ -132,8 +130,13 @@ bunx ccusage kimi daily
 bunx ccusage qwen daily
 bunx ccusage copilot daily
 bunx ccusage gemini daily
+bunx ccusage antigravity daily
+bunx ccusage grok daily
+bunx ccusage zcode daily
+bunx ccusage dsh daily
 bunx ccusage pi daily --pi-path /path/to/sessions
 bunx ccusage pi daily --pi-path /path/to/sessions,/archive/pi/sessions
+bunx ccusage pi daily --pi-agent-dir ~/.pi/agent
 
 # Explicit unified report
 bunx ccusage daily --all
@@ -164,9 +167,9 @@ bunx ccusage monthly --compact  # Compact monthly report
 - 📊 **Daily Report**: View token usage and costs aggregated by date
 - 📅 **Monthly Report**: View token usage and costs aggregated by month
 - 💬 **Session Report**: View usage grouped by conversation sessions
-- 🤖 **Unified CLI Reports**: View Claude Code, Codex, OpenCode, Amp, Droid, Codebuff, Hermes Agent, pi-agent, Goose, OpenClaw, Kilo, Kimi, Qwen, GitHub Copilot CLI, and Gemini CLI usage from one CLI
+- 🤖 **Unified CLI Reports**: View Claude Code, Codex, OpenCode, Amp, Droid, Codebuff, Cline, Hermes Agent, pi-agent, Goose, OpenClaw, Kilo, Kimi, Qwen, GitHub Copilot CLI, Gemini CLI, Antigravity, Grok Build CLI, ZCode, and DeepSeek Harness usage from one CLI
 - ⏰ **5-Hour Blocks Report**: Track usage within Claude's billing windows with active block monitoring
-- 🚀 **Statusline Integration**: Compact usage display for Claude Code status bar hooks (Beta)
+- 🚀 **Statusline Summaries**: Claude Code hook integration (Beta) and a [Codex native statusline provider](https://ccusage.com/guide/statusline#codex-native-statusline-experimental) for Codex CLI 0.171.0+ (experimental; requires enabling Custom status line)
 - 🤖 **Model Tracking**: See which models are used across supported sources
 - 📊 **Model Breakdown**: View per-model cost breakdown with `--breakdown` flag
 - 📅 **Date Filtering**: Filter reports by date range using `--since` and `--until`
@@ -186,9 +189,15 @@ bunx ccusage monthly --compact  # Compact monthly report
 - 🌍 **Timezone Support**: Configure timezone for date grouping with `--timezone` option
 - ⚙️ **Configuration Files**: Set defaults with JSON configuration files, complete with IDE autocomplete and validation
 
+## Telemetry
+
+Official releases send at most one usage ping per UTC day (version, OS, CPU architecture, first command name, and a random installation ID) to understand adoption, after a first-run notice or, for statusline commands, without one. Nothing from your agent logs is sent. Collection is off in CI and when you select `--offline`; the statusline's default offline pricing does not turn it off. Opt out with `ccusage telemetry disable` or `DO_NOT_TRACK=1`. The client, collector, release pipeline and [aggregate dashboard](https://telemetry.ccusage.com/) are public. See [Telemetry](https://ccusage.com/guide/telemetry) for details.
+
 ## Documentation
 
 Full documentation is available at **[ccusage.com](https://ccusage.com/)**
+
+Further reading (Japanese): [how ccusage began](https://ryoppippi.com/blog/2025-05-29-zenn-6c9a8fe6629cd6-ja/)
 
 ## Development
 
@@ -226,9 +235,9 @@ nix run github:ccusage/ccusage -- codex daily --offline
 nix build github:ccusage/ccusage
 ```
 
-Nix builds embed the LiteLLM pricing file from the locked `litellm` flake input, so sandboxed builds do not fetch pricing at build time. To update the locked pricing snapshot:
+Nix builds embed the LiteLLM pricing file from the locked `litellm` flake input (a single-file URL pinned to a LiteLLM commit), so sandboxed builds do not fetch pricing at build time. To update the locked pricing snapshot:
 
-Non-Nix Cargo builds read the same locked LiteLLM revision from `flake.lock` and fetch the pricing file from that revision at build time.
+Non-Nix Cargo builds read the same locked LiteLLM revision URL from `flake.lock` and fetch the pricing file from that revision at build time.
 
 ```bash
 just update-litellm-pricing

@@ -1,0 +1,26 @@
+name: Hestia cache GC
+
+on:
+  schedule:
+    - cron: '41 4 * * *'
+  workflow_dispatch:
+    inputs:
+      dry-run:
+        description: Plan only; do not repack, touch, or delete anything.
+        type: boolean
+        default: true
+
+permissions: {}
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  gc:
+    permissions:
+      actions: write
+      contents: read
+    uses: x-ryoppippi/setup-nix/.github/workflows/gc.yaml@530b9f415152e0e6e14c74602db237ae8fd01503 # v0.0.10
+    with:
+      dry-run: ${{ github.event_name == 'workflow_dispatch' && inputs.dry-run }}
